@@ -77,11 +77,6 @@ Kora изначально спроектирована с упором на ко
 - **Android SDK** (`compileSdk = 37`, `minSdk = 26`, `targetSdk = 36`)
 - **Gradle 9.x** / Android Studio
 
-### Debug-сборка
-```bash
-./gradlew assembleDebug
-```
-
 ### Подписанная Release-сборка
 Конфигурация подписи **не хранится** в репозитории. Укажите параметры вашего keystore через переменные окружения:
 
