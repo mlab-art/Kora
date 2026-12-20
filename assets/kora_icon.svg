@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108 108" width="256" height="256">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF3B6B"/>
+      <stop offset="55%" stop-color="#FF2D55"/>
+      <stop offset="100%" stop-color="#D91642"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="104" height="104" rx="24" fill="url(#bgGrad)"/>
+  <g transform="translate(54 54) scale(0.95) translate(-54 -54)">
+    <!-- Dark obsidian crown leaves -->
+    <path fill="#140D14" fill-opacity="0.85" d="M54,31 C47,21 35,20 31,27 C39,30 46,31 54,31 Z"/>
+    <path fill="#140D14" fill-opacity="0.85" d="M54,31 C61,21 73,20 77,27 C69,30 62,31 54,31 Z"/>
+    <path fill="#140D14" fill-opacity="0.85" d="M54,31 C52.2,22 53,16.5 54,15.5 C55,16.5 55.8,22 54,31 Z"/>
+    <!-- Pure white strawberry body -->
+    <path fill="#FFFFFF" d="M54,33 C72,33 82,44 78,60 C74,75 62,87 54,88 C46,87 34,75 30,60 C26,44 36,33 54,33 Z"/>
+    <!-- Three crisp crimson capsule seeds -->
+    <path fill="#E11D48" d="M45,47 A2,2 0 0,1 47,49 L47,53 A2,2 0 0,1 43,53 L43,49 A2,2 0 0,1 45,47 Z"/>
+    <path fill="#E11D48" d="M63,47 A2,2 0 0,1 65,49 L65,53 A2,2 0 0,1 61,53 L61,49 A2,2 0 0,1 63,47 Z"/>
+    <path fill="#E11D48" d="M54,61 A2,2 0 0,1 56,63 L56,67 A2,2 0 0,1 52,67 L52,63 A2,2 0 0,1 54,61 Z"/>
+  </g>
+</svg>

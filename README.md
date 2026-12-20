@@ -1,6 +1,21 @@
-# Kora
+<div align="center">
+  <img src="assets/kora_icon.svg" width="128" height="128" alt="Kora" />
 
-**Kora** — нативный Android-клиент для просмотра видео и прямых трансляций с поддержкой смартфонов, планшетов, Android TV и AOSP-приставок.
+  <h1>Kora</h1>
+
+  <p><strong>Современный медиаплеер и клиент для Android, планшетов, Android TV и AOSP (без Root-прав)</strong></p>
+  <p>Просмотр видео и прямых трансляций, встроенная приватность (PIN + биометрия), трансляция на Kora TV, Smart TV (DLNA) и Chromecast.</p>
+
+  <p>
+    <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026--36)-3DDC84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+ (API 26-36)" />
+    <img src="https://img.shields.io/badge/Kotlin-2.3%20%2B%20Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white" alt="Kotlin 2.3 + Jetpack Compose" />
+    <br />
+    <img src="https://img.shields.io/badge/Root-Не%20требуется-00B4D8?style=flat-square" alt="Root не требуется" />
+    <img src="https://img.shields.io/badge/Android%20TV-AOSP%20%26%20Phone-2B2F3A?style=flat-square&logo=android&logoColor=white" alt="Android TV, AOSP & Phone" />
+    <img src="https://img.shields.io/badge/Age-18%2B-FF2D55?style=flat-square" alt="18+" />
+    <img src="https://img.shields.io/badge/License-MIT-007EC6?style=flat-square" alt="License MIT" />
+  </p>
+</div>
 
 > [!CAUTION]
 > **18+ ONLY / ТОЛЬКО ДЛЯ СОВЕРШЕННОЛЕТНИХ**  
