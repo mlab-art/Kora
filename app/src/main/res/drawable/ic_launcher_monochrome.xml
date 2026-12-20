@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kora monochrome themed icon (Android 13+) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:scaleX="0.82"
+        android:scaleY="0.82">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,31 C47,21 35,20 31,27 C39,30 46,31 54,31 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,31 C61,21 73,20 77,27 C69,30 62,31 54,31 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,33 C72,33 82,44 78,60 C74,75 62,87 54,88 C46,87 34,75 30,60 C26,44 36,33 54,33 Z" />
+    </group>
+</vector>

@@ -1,0 +1,87 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="320dp"
+    android:height="180dp"
+    android:viewportWidth="320"
+    android:viewportHeight="180">
+
+    <!-- Deep obsidian-graphite banner background -->
+    <path android:pathData="M0,0 L320,0 L320,180 L0,180 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="0"
+                android:startY="0"
+                android:endX="320"
+                android:endY="180"
+                android:type="linear">
+                <item android:color="#1E202A" android:offset="0.0" />
+                <item android:color="#15161D" android:offset="0.52" />
+                <item android:color="#0D0E12" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- S7 Inverted Pop rounded crimson badge on the left -->
+    <path android:pathData="M44,44 L104,44 A18,18 0 0,1 122,62 L122,118 A18,18 0 0,1 104,136 L44,136 A18,18 0 0,1 26,118 L26,62 A18,18 0 0,1 44,44 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="26"
+                android:startY="44"
+                android:endX="122"
+                android:endY="136"
+                android:type="linear">
+                <item android:color="#FF4778" android:offset="0.0" />
+                <item android:color="#FF2D55" android:offset="0.52" />
+                <item android:color="#B01038" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- White strawberry emblem centered inside the crimson badge (center 74, 90) -->
+    <group
+        android:translateX="28"
+        android:translateY="44"
+        android:scaleX="0.85"
+        android:scaleY="0.85">
+        <path
+            android:fillColor="#D9140D14"
+            android:pathData="M54,31 C47,21 35,20 31,27 C39,30 46,31 54,31 Z" />
+        <path
+            android:fillColor="#D9140D14"
+            android:pathData="M54,31 C61,21 73,20 77,27 C69,30 62,31 54,31 Z" />
+        <path
+            android:fillColor="#D9140D14"
+            android:pathData="M54,31 C52.2,22 53,16.5 54,15.5 C55,16.5 55.8,22 54,31 Z" />
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M54,33 C72,33 82,44 78,60 C74,75 62,87 54,88 C46,87 34,75 30,60 C26,44 36,33 54,33 Z" />
+        <path
+            android:fillColor="#E11D48"
+            android:pathData="M45,47 A2,2 0 0,1 47,49 L47,53 A2,2 0 0,1 43,53 L43,49 A2,2 0 0,1 45,47 Z" />
+        <path
+            android:fillColor="#E11D48"
+            android:pathData="M63,47 A2,2 0 0,1 65,49 L65,53 A2,2 0 0,1 61,53 L61,49 A2,2 0 0,1 63,47 Z" />
+        <path
+            android:fillColor="#E11D48"
+            android:pathData="M54,61 A2,2 0 0,1 56,63 L56,67 A2,2 0 0,1 52,67 L52,63 A2,2 0 0,1 54,61 Z" />
+    </group>
+
+    <!-- Clean geometric "KORA" wordmark -->
+    <!-- K -->
+    <path
+        android:fillColor="#F5F6FA"
+        android:pathData="M142,67 L151,67 L151,89 L170,67 L181,67 L161,90 L182,115 L171,115 L154,95 L151,98 L151,115 L142,115 Z" />
+    <!-- O -->
+    <path
+        android:fillColor="#F5F6FA"
+        android:pathData="M199,66 C212,66 221,76 221,91 C221,106 212,116 199,116 C186,116 177,106 177,91 C177,76 186,66 199,66 Z M199,74 C191,74 186,81 186,91 C186,101 191,108 199,108 C207,108 212,101 212,91 C212,81 207,74 199,74 Z" />
+    <!-- R -->
+    <path
+        android:fillColor="#F5F6FA"
+        android:pathData="M228,67 L247,67 C257,67 263,72 263,81 C263,88 259,93 252,95 L264,115 L254,115 L243,96 L237,96 L237,115 L228,115 Z M237,75 L237,89 L246,89 C251,89 254,86 254,82 C254,77 251,75 246,75 Z" />
+    <!-- A -->
+    <path
+        android:fillColor="#F5F6FA"
+        android:pathData="M284,67 L293,67 L311,115 L301,115 L297,103 L280,103 L276,115 L266,115 Z M288.5,77 L282.5,95 L294.5,95 Z" />
+</vector>

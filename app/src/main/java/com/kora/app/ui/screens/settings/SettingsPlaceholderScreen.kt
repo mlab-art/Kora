@@ -1,0 +1,660 @@
+package com.kora.app.ui.screens.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Pin
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.kora.app.BuildConfig
+import com.kora.app.core.i18n.AppLanguage
+import com.kora.app.core.i18n.LocalAppLanguage
+import com.kora.app.core.i18n.tr
+import com.kora.app.core.theme.AccentCrimson
+import com.kora.app.core.theme.SurfaceDark
+import com.kora.app.core.theme.SurfaceVariantDark
+import com.kora.app.core.theme.TextPrimary
+import com.kora.app.core.theme.TextSecondary
+import com.kora.app.core.ui.InterfaceMode
+import com.kora.app.core.ui.TvFocusableCard
+import com.kora.app.data.downloads.FileManagerHelper
+import com.kora.app.data.downloads.InstalledFileManager
+import com.kora.app.data.settings.AppSettings
+import com.kora.app.ui.screens.lock.SetPinDialog
+
+@Composable
+fun SettingsScreen(
+    settings: AppSettings,
+    biometricAvailable: Boolean,
+    onSetPin: (String) -> Unit,
+    onToggleLock: (Boolean) -> Unit,
+    onToggleBiometric: (Boolean) -> Unit,
+    onToggleLockOnBackground: (Boolean) -> Unit,
+    onToggleSecureScreen: (Boolean) -> Unit,
+    onSelectFileManager: (String, String) -> Unit,
+    onSelectInterfaceMode: (InterfaceMode) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleAlwaysBestQuality: (Boolean) -> Unit,
+    onSelectMinDuration: (Int) -> Unit,
+    onLockNow: () -> Unit
+) {
+    val context = LocalContext.current
+    val lang = LocalAppLanguage.current
+    var showSetPinDialog by remember { mutableStateOf(false) }
+    var showFileManagerDialog by remember { mutableStateOf(false) }
+    var showInterfaceModeDialog by remember { mutableStateOf(false) }
+    var showLanguageDialog by remember { mutableStateOf(false) }
+    var showDurationDialog by remember { mutableStateOf(false) }
+
+    val fileManagerSubtitle = if (settings.defaultFileManagerPackage.isBlank()) {
+        tr("Спрашивать каждый раз (CX Проводник, сеть и др.)", "Ask every time (CX Explorer, network shares, etc.)")
+    } else {
+        tr(
+            "По умолчанию: ${settings.defaultFileManagerName.ifBlank { settings.defaultFileManagerPackage }}",
+            "Default: ${settings.defaultFileManagerName.ifBlank { settings.defaultFileManagerPackage }}"
+        )
+    }
+
+    val durationSubtitle = if (settings.minDurationMinutes <= 0) {
+        tr("Показывать видео любой длительности", "Show videos of any length")
+    } else {
+        tr("Скрывать видео короче ${settings.minDurationMinutes} мин", "Hide videos shorter than ${settings.minDurationMinutes} min")
+    }
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Text(tr("Настройки", "Settings"), style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+            Text(
+                tr("Безопасность, интерфейс и приватность", "Security, interface & privacy"),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
+        item {
+            SettingActionItem(
+                title = tr("Язык / Language", "Language"),
+                subtitle = settings.language.nativeName,
+                icon = Icons.Rounded.Language,
+                onClick = { showLanguageDialog = true }
+            )
+        }
+
+        item {
+            SettingActionItem(
+                title = tr("Режим интерфейса", "Interface Mode"),
+                subtitle = "${settings.interfaceMode.localizedLabel(lang)} — ${settings.interfaceMode.localizedDescription(lang)}",
+                icon = Icons.Rounded.Devices,
+                onClick = { showInterfaceModeDialog = true }
+            )
+        }
+
+        item {
+            SettingActionItem(
+                title = tr("Проводник по умолчанию (Загрузки)", "Default File Manager (Downloads)"),
+                subtitle = fileManagerSubtitle,
+                icon = Icons.Rounded.FolderOpen,
+                onClick = { showFileManagerDialog = true }
+            )
+        }
+
+        item {
+            SettingToggleItem(
+                title = tr("Всегда лучшее качество", "Always Best Quality"),
+                subtitle = tr("Автоматически запускать 4K / 1440p / 1080p без выбора вручную", "Auto-select 4K / 1440p / 1080p automatically"),
+                checked = settings.alwaysBestQuality,
+                onCheckedChange = onToggleAlwaysBestQuality
+            )
+        }
+
+        item {
+            SettingActionItem(
+                title = tr("Минимальная длительность видео", "Minimum Video Duration"),
+                subtitle = durationSubtitle,
+                icon = Icons.Rounded.Timer,
+                onClick = { showDurationDialog = true }
+            )
+        }
+
+        item {
+            SettingToggleItem(
+                title = tr("Блокировка входа (PIN / Биометрия)", "App Lock (PIN / Biometrics)"),
+                subtitle = if (settings.hasPin) {
+                    tr("Запрашивать PIN-код при запуске", "Require PIN on startup")
+                } else {
+                    tr("Нажмите, чтобы задать 4-значный PIN-код", "Tap to set a 4-digit PIN")
+                },
+                checked = settings.lockEnabled && settings.hasPin,
+                onCheckedChange = { enable ->
+                    if (enable && !settings.hasPin) {
+                        showSetPinDialog = true
+                    } else {
+                        onToggleLock(enable)
+                    }
+                }
+            )
+        }
+
+        if (settings.hasPin && settings.lockEnabled) {
+            if (biometricAvailable) {
+                item {
+                    SettingToggleItem(
+                        title = tr("Вход по биометрии", "Biometric Unlock"),
+                        subtitle = tr("Использовать отпечаток пальца или Face ID", "Use fingerprint or Face ID"),
+                        checked = settings.biometricEnabled,
+                        onCheckedChange = onToggleBiometric
+                    )
+                }
+            }
+
+            item {
+                SettingToggleItem(
+                    title = tr("Автоблокировка при сворачивании", "Auto-lock in Background"),
+                    subtitle = tr("Блокировать приложение при выходе в фон", "Lock app when minimized"),
+                    checked = settings.lockOnBackground,
+                    onCheckedChange = onToggleLockOnBackground
+                )
+            }
+
+            item {
+                SettingActionItem(
+                    title = tr("Сменить PIN-код", "Change PIN"),
+                    subtitle = tr("Задать новый 4-значный код", "Set a new 4-digit PIN"),
+                    icon = Icons.Rounded.Pin,
+                    onClick = { showSetPinDialog = true }
+                )
+            }
+
+            item {
+                SettingActionItem(
+                    title = tr("Заблокировать сейчас", "Lock Now"),
+                    subtitle = tr("Проверить экран блокировки прямо сейчас", "Test lock screen immediately"),
+                    icon = Icons.Rounded.Lock,
+                    onClick = onLockNow
+                )
+            }
+        }
+
+        item {
+            SettingToggleItem(
+                title = tr("Защита от скриншотов", "Screenshot Protection"),
+                subtitle = tr("Скрывать экран в недавних приложениях (FLAG_SECURE)", "Hide screen in recent apps (FLAG_SECURE)"),
+                checked = settings.secureScreen,
+                onCheckedChange = onToggleSecureScreen
+            )
+        }
+
+        item {
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = "Kora • ${tr("Версия", "Version")} ${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary.copy(alpha = 0.7f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            )
+        }
+    }
+
+    if (showLanguageDialog) {
+        LanguagePickerDialog(
+            currentLanguage = settings.language,
+            onDismiss = { showLanguageDialog = false },
+            onSelect = { selected ->
+                onSelectLanguage(selected)
+                showLanguageDialog = false
+            }
+        )
+    }
+
+    if (showSetPinDialog) {
+        SetPinDialog(
+            onDismiss = { showSetPinDialog = false },
+            onPinConfirmed = { newPin ->
+                onSetPin(newPin)
+                showSetPinDialog = false
+            }
+        )
+    }
+
+    if (showDurationDialog) {
+        MinDurationDialog(
+            currentMinutes = settings.minDurationMinutes,
+            onDismiss = { showDurationDialog = false },
+            onSelect = { mins ->
+                onSelectMinDuration(mins)
+                showDurationDialog = false
+            }
+        )
+    }
+
+    if (showInterfaceModeDialog) {
+        InterfaceModeDialog(
+            currentMode = settings.interfaceMode,
+            onDismiss = { showInterfaceModeDialog = false },
+            onSelect = { mode ->
+                onSelectInterfaceMode(mode)
+                showInterfaceModeDialog = false
+            }
+        )
+    }
+
+    if (showFileManagerDialog) {
+        val installedManagers = remember { FileManagerHelper.queryInstalledFileManagers(context) }
+        FileManagerPickerDialog(
+            currentPackage = settings.defaultFileManagerPackage,
+            installedManagers = installedManagers,
+            onDismiss = { showFileManagerDialog = false },
+            onSelect = { pkg, name ->
+                onSelectFileManager(pkg, name)
+                showFileManagerDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun LanguagePickerDialog(
+    currentLanguage: AppLanguage,
+    onDismiss: () -> Unit,
+    onSelect: (AppLanguage) -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = tr("Язык приложения", "App Language"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                AppLanguage.entries.forEachIndexed { idx, language ->
+                    PlayerOptionRow(
+                        title = language.nativeName,
+                        subtitle = if (language == AppLanguage.RU) "Русский интерфейс" else "English interface",
+                        selected = currentLanguage == language,
+                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        onClick = { onSelect(language) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InterfaceModeDialog(
+    currentMode: InterfaceMode,
+    onDismiss: () -> Unit,
+    onSelect: (InterfaceMode) -> Unit
+) {
+    val lang = LocalAppLanguage.current
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = tr("Режим интерфейса", "Interface Mode"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = tr(
+                        "Полезно для Android TV приставок на AOSP, которые система определяет как планшет",
+                        "Useful for AOSP TV boxes that Android detects as tablets"
+                    ),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                InterfaceMode.entries.forEachIndexed { idx, mode ->
+                    PlayerOptionRow(
+                        title = mode.localizedLabel(lang),
+                        subtitle = mode.localizedDescription(lang),
+                        selected = currentMode == mode,
+                        modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                        onClick = { onSelect(mode) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FileManagerPickerDialog(
+    currentPackage: String,
+    installedManagers: List<InstalledFileManager>,
+    onDismiss: () -> Unit,
+    onSelect: (packageName: String, appName: String) -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 420.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Проводник по умолчанию",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "Выберите проводник (например, CX Проводник), чтобы сохранять скачанные видео в нужную папку или на сетевой диск (SMB/FTP/NAS)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    item {
+                        val isAsk = currentPackage.isBlank()
+                        TvFocusableCard(
+                            onClick = { onSelect("", "") },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .focusRequester(firstFocus),
+                            containerColor = if (isAsk) AccentCrimson.copy(alpha = 0.24f) else SurfaceVariantDark,
+                            focusedBorderColor = AccentCrimson,
+                            cornerRadius = 12.dp,
+                            scaleOnFocus = false
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Спрашивать каждый раз", color = TextPrimary, style = MaterialTheme.typography.titleSmall)
+                                if (isAsk) {
+                                    Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentCrimson, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    if (installedManagers.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Сторонние проводники не найдены. Установите, например, CX Проводник.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                        }
+                    } else {
+                        items(installedManagers, key = { it.packageName }) { fm ->
+                            val isSelected = currentPackage == fm.packageName
+                            TvFocusableCard(
+                                onClick = { onSelect(fm.packageName, fm.label) },
+                                modifier = Modifier.fillMaxWidth(),
+                                containerColor = if (isSelected) AccentCrimson.copy(alpha = 0.24f) else SurfaceVariantDark,
+                                focusedBorderColor = AccentCrimson,
+                                cornerRadius = 12.dp,
+                                scaleOnFocus = false
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(fm.label, color = TextPrimary, style = MaterialTheme.typography.titleSmall)
+                                        Text(fm.packageName, color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                                    }
+                                    if (isSelected) {
+                                        Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentCrimson, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinDurationDialog(
+    currentMinutes: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val options = listOf(0, 3, 5, 10, 15, 20, 30)
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 380.dp)
+                .fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(20.dp)) {
+                Text("Минимальная длительность", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Короткие видео будут автоматически скрыты на всех видео-сайтах",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Spacer(Modifier.height(14.dp))
+
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(options.size) { idx ->
+                        val mins = options[idx]
+                        val label = if (mins == 0) "Все видео (без фильтра)" else "От $mins мин"
+                        PlayerOptionRow(
+                            title = label,
+                            subtitle = if (mins == 0) "Показывать все ролики" else "Отсекать короче $mins минут",
+                            selected = currentMinutes == mins,
+                            modifier = if (idx == 0) Modifier.focusRequester(firstFocus) else Modifier,
+                            onClick = { onSelect(mins) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerOptionRow(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    TvFocusableCard(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        containerColor = if (selected) AccentCrimson.copy(alpha = 0.24f) else SurfaceVariantDark,
+        focusedBorderColor = AccentCrimson,
+        cornerRadius = 12.dp,
+        scaleOnFocus = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            }
+            if (selected) {
+                Icon(Icons.Rounded.Check, contentDescription = null, tint = AccentCrimson, modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingToggleItem(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    TvFocusableCard(
+        onClick = { onCheckedChange(!checked) },
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = SurfaceVariantDark,
+        focusedBorderColor = AccentCrimson,
+        cornerRadius = 16.dp,
+        scaleOnFocus = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            Switch(checked = checked, onCheckedChange = onCheckedChange)
+        }
+    }
+}
+
+@Composable
+private fun SettingActionItem(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit
+) {
+    TvFocusableCard(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth(),
+        containerColor = SurfaceVariantDark,
+        focusedBorderColor = AccentCrimson,
+        cornerRadius = 16.dp,
+        scaleOnFocus = false
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp)
+            ) {
+                Text(title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+            }
+            Icon(icon, contentDescription = null, tint = AccentCrimson)
+        }
+    }
+}
