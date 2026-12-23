@@ -6,4 +6,7 @@
     <files-path
         name="private_downloads_int"
         path="Kora_Private/" />
+    <cache-path
+        name="apk_updates"
+        path="updates/" />
 </paths>

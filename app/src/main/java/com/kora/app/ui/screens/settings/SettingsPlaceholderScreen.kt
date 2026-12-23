@@ -3,6 +3,9 @@ package com.kora.app.ui.screens.settings
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -35,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -73,8 +78,10 @@ import com.kora.app.ui.screens.lock.SetPinDialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.Request
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
 import java.util.Locale
 
 @Composable
@@ -92,6 +99,7 @@ fun SettingsScreen(
     onToggleAlwaysBestQuality: (Boolean) -> Unit,
     onToggleRememberMute: (Boolean) -> Unit,
     onSelectMinDuration: (Int) -> Unit,
+    onSuppressNextAutoLock: () -> Unit = {},
     onLockNow: () -> Unit
 ) {
     val context = LocalContext.current
@@ -282,7 +290,7 @@ fun SettingsScreen(
 
         item {
             val updateSubtitle = when {
-                isCheckingUpdate -> tr("Проверка обновлений на GitHub...", "Checking GitHub for updates...")
+                isCheckingUpdate -> tr("Проверка обновлений...", "Checking for updates...")
                 updateStatusText != null -> updateStatusText!!
                 else -> tr(
                     "Текущая версия: ${BuildConfig.VERSION_NAME}",
@@ -342,16 +350,8 @@ fun SettingsScreen(
     availableUpdate?.let { rel ->
         UpdateAvailableDialog(
             release = rel,
-            onDismiss = { availableUpdate = null },
-            onOpenUrl = { url ->
-                availableUpdate = null
-                runCatching {
-                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    }
-                    context.startActivity(intent)
-                }
-            }
+            onSuppressNextAutoLock = onSuppressNextAutoLock,
+            onDismiss = { availableUpdate = null }
         )
     }
 
@@ -783,21 +783,63 @@ private data class GitHubReleaseInfo(
 @Composable
 private fun UpdateAvailableDialog(
     release: GitHubReleaseInfo,
-    onDismiss: () -> Unit,
-    onOpenUrl: (String) -> Unit
+    onSuppressNextAutoLock: () -> Unit,
+    onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lang = LocalAppLanguage.current
+    val scope = rememberCoroutineScope()
     val firstFocus = remember { FocusRequester() }
+    var isDownloading by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableFloatStateOf(0f) }
+    var downloadedBytes by remember { mutableLongStateOf(0L) }
+    var totalBytes by remember { mutableLongStateOf(-1L) }
+    var downloadedApk by remember { mutableStateOf<File?>(null) }
+    var needsInstallPermission by remember { mutableStateOf(false) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(Unit) {
         runCatching { firstFocus.requestFocus() }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
+    fun triggerInstall(apkFile: File) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            needsInstallPermission = true
+            onSuppressNextAutoLock()
+            runCatching {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+            }
+            return
+        }
+        needsInstallPermission = false
+        onSuppressNextAutoLock()
+        runCatching {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+            onDismiss()
+        }.onFailure { err ->
+            errorMsg = err.message ?: trSync(lang, "Не удалось запустить установку", "Failed to start installer")
+        }
+    }
+
+    Dialog(onDismissRequest = { if (!isDownloading) onDismiss() }) {
         Surface(
             shape = RoundedCornerShape(22.dp),
             color = SurfaceDark,
             tonalElevation = 8.dp,
             modifier = Modifier
-                .widthIn(max = 400.dp)
+                .widthIn(max = 420.dp)
                 .fillMaxWidth()
         ) {
             Column(
@@ -817,12 +859,60 @@ private fun UpdateAvailableDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
+
+                if (isDownloading) {
+                    val pct = (downloadProgress * 100f).toInt().coerceIn(0, 100)
+                    val sizeLine = if (totalBytes > 0L) {
+                        "${formatCacheSize(downloadedBytes)} / ${formatCacheSize(totalBytes)} ($pct%)"
+                    } else {
+                        formatCacheSize(downloadedBytes)
+                    }
+                    Text(
+                        text = tr("Загрузка обновления: $sizeLine", "Downloading update: $sizeLine"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = AccentCrimson
+                    )
+                    if (totalBytes > 0L) {
+                        LinearProgressIndicator(
+                            progress = { downloadProgress.coerceIn(0f, 1f) },
+                            color = AccentCrimson,
+                            trackColor = SurfaceVariantDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            color = AccentCrimson,
+                            trackColor = SurfaceVariantDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                        )
+                    }
+                } else if (needsInstallPermission) {
+                    Text(
+                        text = tr(
+                            "Разрешите установку приложений из Kora в открывшихся настройках, затем нажмите «Установить».",
+                            "Allow installing apps from Kora in Settings, then tap Install."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AccentCrimson
+                    )
+                } else if (errorMsg != null) {
+                    Text(
+                        text = errorMsg!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AccentCrimson
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     TvFocusableCard(
-                        onClick = onDismiss,
+                        onClick = { if (!isDownloading) onDismiss() },
                         modifier = Modifier.weight(1f),
                         containerColor = SurfaceVariantDark,
                         focusedBorderColor = AccentCrimson,
@@ -840,7 +930,57 @@ private fun UpdateAvailableDialog(
                         )
                     }
                     TvFocusableCard(
-                        onClick = { onOpenUrl(release.apkDownloadUrl ?: release.htmlUrl) },
+                        onClick = {
+                            if (isDownloading) return@TvFocusableCard
+                            val readyApk = downloadedApk
+                            if (readyApk != null && readyApk.exists()) {
+                                triggerInstall(readyApk)
+                                return@TvFocusableCard
+                            }
+                            val apkUrl = release.apkDownloadUrl
+                            if (apkUrl.isNullOrBlank()) {
+                                onSuppressNextAutoLock()
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
+                                    )
+                                }
+                                onDismiss()
+                                return@TvFocusableCard
+                            }
+                            isDownloading = true
+                            errorMsg = null
+                            downloadProgress = 0f
+                            downloadedBytes = 0L
+                            totalBytes = -1L
+                            scope.launch {
+                                val file = downloadUpdateApk(
+                                    context = context,
+                                    url = apkUrl,
+                                    version = release.version,
+                                    onProgress = { dl, total ->
+                                        downloadedBytes = dl
+                                        totalBytes = total
+                                        if (total > 0L) {
+                                            downloadProgress = (dl.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                )
+                                isDownloading = false
+                                if (file != null && file.exists()) {
+                                    downloadedApk = file
+                                    triggerInstall(file)
+                                } else {
+                                    errorMsg = trSync(
+                                        lang,
+                                        "Не удалось скачать обновление. Попробуйте ещё раз.",
+                                        "Failed to download update. Please try again."
+                                    )
+                                }
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .focusRequester(firstFocus),
@@ -850,7 +990,11 @@ private fun UpdateAvailableDialog(
                         scaleOnFocus = false
                     ) {
                         Text(
-                            text = tr("Скачать", "Download"),
+                            text = when {
+                                isDownloading -> tr("Загрузка...", "Downloading...")
+                                downloadedApk != null -> tr("Установить", "Install")
+                                else -> tr("Обновить", "Update")
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -864,6 +1008,52 @@ private fun UpdateAvailableDialog(
             }
         }
     }
+}
+
+private suspend fun downloadUpdateApk(
+    context: Context,
+    url: String,
+    version: String,
+    onProgress: (Long, Long) -> Unit
+): File? = withContext(Dispatchers.IO) {
+    runCatching {
+        val updatesDir = File(context.cacheDir, "updates").apply { if (!exists()) mkdirs() }
+        // Clean older cached update APKs first
+        updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
+        val safeVer = version.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        val outFile = File(updatesDir, "Kora-$safeVer.apk")
+
+        val req = Request.Builder()
+            .url(url)
+            .header("User-Agent", "Kora/${BuildConfig.VERSION_NAME}")
+            .build()
+        HttpClient.client.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) return@runCatching null
+            val body = resp.body ?: return@runCatching null
+            val total = body.contentLength()
+            var downloaded = 0L
+            val buf = ByteArray(32 * 1024)
+            body.byteStream().use { input ->
+                FileOutputStream(outFile).use { output ->
+                    var lastReport = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read <= 0) break
+                        output.write(buf, 0, read)
+                        downloaded += read
+                        val now = System.currentTimeMillis()
+                        if (now - lastReport >= 120L) {
+                            lastReport = now
+                            withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+            withContext(Dispatchers.Main) { onProgress(downloaded, total) }
+            if (outFile.exists() && outFile.length() > 100_000L) outFile else null
+        }
+    }.getOrNull()
 }
 
 private suspend fun checkLatestGitHubRelease(): GitHubReleaseInfo? = withContext(Dispatchers.IO) {

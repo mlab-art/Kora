@@ -661,6 +661,7 @@ private fun KoraRootContent(
                     onSelectMinDuration = { mins ->
                         scope.launch { settingsRepository.setMinDurationMinutes(mins) }
                     },
+                    onSuppressNextAutoLock = onSuppressNextAutoLock,
                     onLockNow = onLockNow
                 )
             }
