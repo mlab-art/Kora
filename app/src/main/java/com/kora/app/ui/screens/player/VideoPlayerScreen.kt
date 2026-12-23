@@ -220,8 +220,12 @@ fun VideoPlayerScreen(
         }
     }
 
+    fun isLocalLanStreamUrl(url: String): Boolean =
+        url.startsWith("http://192.168.") || url.startsWith("http://10.") || url.startsWith("http://172.")
+
     // Sanitize and sort streams from highest resolution (4K -> 1440p -> 1080p -> 720p -> ...)
-    val validStreams = remember(streams) {
+    // For live cams cast via LAN relay, always keep the phone LAN relay stream first so IP-bound tokens never hit 403.
+    val validStreams = remember(streams, item.isLive) {
         streams
             .filter { it.url.startsWith("http") || it.url.startsWith("file://") || it.url.startsWith("/") }
             .map { opt ->
@@ -229,7 +233,10 @@ fun VideoPlayerScreen(
                 opt.copy(quality = cleanLabel)
             }
             .distinctBy { it.url }
-            .sortedByDescending { JsonUtils.qualityRank(it.quality, it.isHls) }
+            .sortedWith(
+                compareByDescending<StreamOption> { if (item.isLive && isLocalLanStreamUrl(it.url)) 1 else 0 }
+                    .thenByDescending { JsonUtils.qualityRank(it.quality, it.isHls) }
+            )
             .ifEmpty { streams }
     }
 
@@ -431,7 +438,16 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Release ExoPlayer only when leaving the player screen completely
     DisposableEffect(exoPlayer) {
+        onDispose {
+            exoPlayer?.release()
+        }
+    }
+
+    // Re-bind Player.Listener whenever validStreams or item changes so onPlayerError NEVER holds stale
+    // selectedStreamIndex / failedStreamIndices / validStreams / onLiveStreamError from a previous cast video!
+    DisposableEffect(exoPlayer, validStreams, item.id) {
         if (exoPlayer == null) {
             return@DisposableEffect onDispose { }
         }
@@ -466,9 +482,18 @@ fun VideoPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 failedStreamIndices.add(selectedStreamIndex)
-                val nextIndex = validStreams.indices.firstOrNull { it !in failedStreamIndices }
+                val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
+                // When direct CDN rejects with 403/410/474 (different VPN / IP-bound token), jump IMMEDIATELY to
+                // the phone's LAN relay stream instead of wasting 25+ seconds trying 7 other direct streams from the same CDN!
+                val lanRelayIndex = if (httpCode == 403 || httpCode == 410 || httpCode == 474) {
+                    validStreams.indices.firstOrNull { idx ->
+                        idx !in failedStreamIndices && isLocalLanStreamUrl(validStreams[idx].url)
+                    }
+                } else null
+                val nextIndex = lanRelayIndex
+                    ?: validStreams.indices.firstOrNull { it !in failedStreamIndices }
                 if (nextIndex != null) {
-                    resumePositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    resumePositionMs = exoPlayer.currentPosition.coerceAtLeast(resumePositionMs)
                     selectedStreamIndex = nextIndex
                 } else if (!liveReloadAttempted && item.pageUrl.startsWith("http")) {
                     // Re-resolve fresh stream tokens on this device (critical for live cams & IP-bound LAN Cast tokens!)
@@ -483,7 +508,6 @@ fun VideoPlayerScreen(
         exoPlayer.addListener(listener)
         onDispose {
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
         }
     }
 
