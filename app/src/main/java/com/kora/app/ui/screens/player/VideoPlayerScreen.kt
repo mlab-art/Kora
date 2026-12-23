@@ -224,7 +224,7 @@ fun VideoPlayerScreen(
         url.startsWith("http://192.168.") || url.startsWith("http://10.") || url.startsWith("http://172.")
 
     // Sanitize and sort streams from highest resolution (4K -> 1440p -> 1080p -> 720p -> ...)
-    // For live cams cast via LAN relay, always keep the phone LAN relay stream first so IP-bound tokens never hit 403.
+    // Always keep a phone LAN relay stream first so cast starts instantly even when TV has no VPN or a different VPN.
     val validStreams = remember(streams, item.isLive) {
         streams
             .filter { it.url.startsWith("http") || it.url.startsWith("file://") || it.url.startsWith("/") }
@@ -234,7 +234,7 @@ fun VideoPlayerScreen(
             }
             .distinctBy { it.url }
             .sortedWith(
-                compareByDescending<StreamOption> { if (item.isLive && isLocalLanStreamUrl(it.url)) 1 else 0 }
+                compareByDescending<StreamOption> { if (isLocalLanStreamUrl(it.url)) 1 else 0 }
                     .thenByDescending { JsonUtils.qualityRank(it.quality, it.isHls) }
             )
             .ifEmpty { streams }
@@ -482,10 +482,9 @@ fun VideoPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 failedStreamIndices.add(selectedStreamIndex)
-                val httpCode = (error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException)?.responseCode
-                // When direct CDN rejects with 403/410/474 (different VPN / IP-bound token), jump IMMEDIATELY to
-                // the phone's LAN relay stream instead of wasting 25+ seconds trying 7 other direct streams from the same CDN!
-                val lanRelayIndex = if (httpCode == 403 || httpCode == 410 || httpCode == 474) {
+                val failedWasLan = validStreams.getOrNull(selectedStreamIndex)?.url?.let { isLocalLanStreamUrl(it) } == true
+                // If any direct stream fails (403/474/timeout/blocked without VPN), jump IMMEDIATELY to phone LAN relay
+                val lanRelayIndex = if (!failedWasLan) {
                     validStreams.indices.firstOrNull { idx ->
                         idx !in failedStreamIndices && isLocalLanStreamUrl(validStreams[idx].url)
                     }

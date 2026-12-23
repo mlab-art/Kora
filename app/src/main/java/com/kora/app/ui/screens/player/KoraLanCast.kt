@@ -379,13 +379,14 @@ object KoraLanCast {
                 } else null
             } else null
 
-            if (item.isLive && proxyOption != null) {
-                // Live cam tokens (Chaturbate/Stripchat) are IP-bound to the phone's egress IP -> relay first!
+            if (proxyOption != null) {
+                // Always prefer phone LAN relay first so Kora TV starts in <1s regardless of TV VPN state
+                // (no VPN on TV, different VPN, or IP-bound 474/403 tokens); direct streams stay as fallback
+                // in case the phone disconnects from Wi-Fi later.
                 add(proxyOption)
                 addAll(streams)
             } else {
                 addAll(streams)
-                if (proxyOption != null) add(proxyOption)
             }
         }
 
