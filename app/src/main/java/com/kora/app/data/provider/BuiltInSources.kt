@@ -76,6 +76,42 @@ object BuiltInSources {
             type = SourceType.VIDEO,
             accentHex = 0xFF7AC900,
             secondaryHex = 0xFF15240B
+        ),
+        MediaSource(
+            id = "beeg",
+            name = "Beeg",
+            shortBadge = "BG",
+            baseUrl = "https://beeg.com",
+            type = SourceType.VIDEO,
+            accentHex = 0xFFFF2457,
+            secondaryHex = 0xFF230E16
+        ),
+        MediaSource(
+            id = "porntrex",
+            name = "Porntrex",
+            shortBadge = "PT",
+            baseUrl = "https://www.porntrex.com",
+            type = SourceType.VIDEO,
+            accentHex = 0xFFE84C3D,
+            secondaryHex = 0xFF251112
+        ),
+        MediaSource(
+            id = "youporn",
+            name = "YouPorn",
+            shortBadge = "YP",
+            baseUrl = "https://www.youporn.com",
+            type = SourceType.VIDEO,
+            accentHex = 0xFFEF4B7F,
+            secondaryHex = 0xFF251019
+        ),
+        MediaSource(
+            id = "tnaflix",
+            name = "TNAFlix",
+            shortBadge = "TF",
+            baseUrl = "https://www.tnaflix.com",
+            type = SourceType.VIDEO,
+            accentHex = 0xFFFF8C00,
+            secondaryHex = 0xFF24180B
         )
     )
 
