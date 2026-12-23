@@ -63,12 +63,12 @@ class PornHubProvider(
         page: Int
     ): List<MediaItem> {
         val orderParam = when (sort) {
-            SortOrder.DEFAULT -> null
+            SortOrder.DEFAULT -> "ht"
             SortOrder.POPULAR -> "mv"
             SortOrder.NEWEST -> "cm"
             SortOrder.TOP_RATED -> "tr"
         }
-        val orderQuery = orderParam?.let { "o=$it&" }.orEmpty()
+        val orderQuery = "o=$orderParam&"
         val url = when {
             category != null -> {
                 val sep = if (category.url.contains("?")) "&" else "?"

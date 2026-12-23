@@ -44,12 +44,15 @@ data class KoraCastDevice(
 data class KoraCastPayload(
     val item: MediaItem,
     val streams: List<StreamOption>,
-    val positionMs: Long = 0L
+    val positionMs: Long = 0L,
+    val muted: Boolean = false
 )
 
 sealed interface KoraRemoteCommand {
     data class Seek(val positionMs: Long) : KoraRemoteCommand
     data class SetPlaying(val playing: Boolean) : KoraRemoteCommand
+    data class SetMuted(val muted: Boolean) : KoraRemoteCommand
+    data class SetVolume(val fraction: Float) : KoraRemoteCommand
 }
 
 /**
@@ -247,6 +250,18 @@ object KoraLanCast {
                         writer.flush()
                         _remoteCommands.tryEmit(KoraRemoteCommand.SetPlaying(playing))
                     }
+                    "mute" -> {
+                        val muted = root.optBoolean("muted", false)
+                        writer.write("OK\n")
+                        writer.flush()
+                        _remoteCommands.tryEmit(KoraRemoteCommand.SetMuted(muted))
+                    }
+                    "volume" -> {
+                        val vol = root.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
+                        writer.write("OK\n")
+                        writer.flush()
+                        _remoteCommands.tryEmit(KoraRemoteCommand.SetVolume(vol))
+                    }
                     else -> {
                         val payload = decodePayload(root)
                         if (payload != null && payload.streams.isNotEmpty()) {
@@ -336,9 +351,45 @@ object KoraLanCast {
         device: KoraCastDevice,
         item: MediaItem,
         streams: List<StreamOption>,
-        positionMs: Long = 0L
+        positionMs: Long = 0L,
+        muted: Boolean = false
     ): Boolean = withContext(Dispatchers.IO) {
-        val payloadJson = encodePayload(KoraCastPayload(item, streams, positionMs))
+        // Attach a LAN proxy stream from this phone as an automatic fallback (or primary for IP-bound live cams)
+        // so Kora TV plays reliably even when TV uses a different VPN / IP or has no VPN at all.
+        val effectiveStreams = buildList {
+            val ctx = appContext
+            val primary = streams.firstOrNull { !it.isWebEmbed && it.url.startsWith("http") }
+            val proxyOption = if (ctx != null && primary != null) {
+                val localIp = DlnaCastManager.getLocalWifiIp(ctx)
+                if (!localIp.isNullOrBlank()) {
+                    LocalStreamProxy.registerStream(
+                        stream = primary,
+                        localWifiIp = localIp,
+                        preferNativeHls = true,
+                        context = ctx,
+                        item = item
+                    )?.let { info ->
+                        StreamOption(
+                            quality = "${primary.quality} (Relay)",
+                            url = info.proxyUrl,
+                            isHls = info.mode == LocalStreamProxy.ProxyMode.HLS_NATIVE,
+                            headers = emptyMap()
+                        )
+                    }
+                } else null
+            } else null
+
+            if (item.isLive && proxyOption != null) {
+                // Live cam tokens (Chaturbate/Stripchat) are IP-bound to the phone's egress IP -> relay first!
+                add(proxyOption)
+                addAll(streams)
+            } else {
+                addAll(streams)
+                if (proxyOption != null) add(proxyOption)
+            }
+        }
+
+        val payloadJson = encodePayload(KoraCastPayload(item, effectiveStreams, positionMs, muted))
         var ok = sendRawJson(device, payloadJson)
         if (!ok) {
             kotlinx.coroutines.delay(250)
@@ -378,6 +429,35 @@ object KoraLanCast {
             val json = JSONObject().apply {
                 put("cmd", "playback")
                 put("playing", playing)
+            }.toString()
+            sendRawJson(device, json)
+        }
+    }
+
+    fun getLanSocketFactory(): javax.net.SocketFactory? = findLanNetwork()?.socketFactory
+
+    private var volumeJob: Job? = null
+
+    fun sendVolumeAsync(fraction: Float) {
+        val device = _activeDevice.value ?: return
+        val clamped = fraction.coerceIn(0f, 1f)
+        volumeJob?.cancel()
+        volumeJob = scope.launch {
+            kotlinx.coroutines.delay(60)
+            val json = JSONObject().apply {
+                put("cmd", "volume")
+                put("volume", clamped.toDouble())
+            }.toString()
+            sendRawJson(device, json)
+        }
+    }
+
+    fun sendMuteStateAsync(muted: Boolean) {
+        val device = _activeDevice.value ?: return
+        scope.launch {
+            val json = JSONObject().apply {
+                put("cmd", "mute")
+                put("muted", muted)
             }.toString()
             sendRawJson(device, json)
         }
@@ -447,6 +527,7 @@ object KoraLanCast {
             put("item", itemObj)
             put("streams", streamsArr)
             put("positionMs", payload.positionMs)
+            put("muted", payload.muted)
         }.toString()
     }
 
@@ -490,7 +571,8 @@ object KoraLanCast {
             KoraCastPayload(
                 item = item,
                 streams = streams,
-                positionMs = root.optLong("positionMs", 0L)
+                positionMs = root.optLong("positionMs", 0L),
+                muted = root.optBoolean("muted", false)
             )
         }.getOrNull()
     }

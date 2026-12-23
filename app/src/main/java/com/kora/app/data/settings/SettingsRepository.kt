@@ -12,6 +12,7 @@ import com.kora.app.core.i18n.AppLanguage
 import com.kora.app.core.ui.InterfaceMode
 import com.kora.app.domain.model.MediaItem
 import com.kora.app.domain.model.MediaSource
+import com.kora.app.domain.model.SortOrder
 import com.kora.app.domain.model.SourceType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -34,6 +35,9 @@ data class AppSettings(
     val vlcGesturesEnabled: Boolean = true,
     val alwaysBestQuality: Boolean = true,
     val minDurationMinutes: Int = 5,
+    val rememberMuteState: Boolean = true,
+    val muteLocked: Boolean = false,
+    val sortOrderBySource: Map<String, SortOrder> = emptyMap(),
     val phoneGridColumns: Int = 2,
     val interfaceMode: InterfaceMode = InterfaceMode.AUTO,
     val language: AppLanguage = AppLanguage.RU,
@@ -67,6 +71,9 @@ class SettingsRepository(private val context: Context) {
         val VLC_GESTURES = booleanPreferencesKey("vlc_gestures")
         val ALWAYS_BEST_QUALITY = booleanPreferencesKey("always_best_quality")
         val MIN_DURATION_MINUTES = intPreferencesKey("min_duration_minutes")
+        val REMEMBER_MUTE_STATE = booleanPreferencesKey("remember_mute_state")
+        val MUTE_LOCKED = booleanPreferencesKey("mute_locked")
+        val SORT_ORDER_BY_SOURCE = stringPreferencesKey("sort_order_by_source_json")
         val PHONE_GRID_COLUMNS = intPreferencesKey("phone_grid_columns")
         val INTERFACE_MODE = stringPreferencesKey("interface_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
@@ -87,6 +94,9 @@ class SettingsRepository(private val context: Context) {
             vlcGesturesEnabled = prefs[Keys.VLC_GESTURES] ?: true,
             alwaysBestQuality = prefs[Keys.ALWAYS_BEST_QUALITY] ?: true,
             minDurationMinutes = prefs[Keys.MIN_DURATION_MINUTES] ?: 5,
+            rememberMuteState = prefs[Keys.REMEMBER_MUTE_STATE] ?: true,
+            muteLocked = if (prefs[Keys.REMEMBER_MUTE_STATE] ?: true) (prefs[Keys.MUTE_LOCKED] ?: false) else false,
+            sortOrderBySource = deserializeSortOrders(prefs[Keys.SORT_ORDER_BY_SOURCE].orEmpty()),
             phoneGridColumns = (prefs[Keys.PHONE_GRID_COLUMNS] ?: 2).coerceIn(2, 3),
             interfaceMode = runCatching {
                 InterfaceMode.valueOf(prefs[Keys.INTERFACE_MODE] ?: InterfaceMode.AUTO.name)
@@ -150,6 +160,53 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMinDurationMinutes(minutes: Int) {
         context.koraDataStore.edit { it[Keys.MIN_DURATION_MINUTES] = minutes.coerceAtLeast(0) }
+    }
+
+    suspend fun setRememberMuteState(remember: Boolean) {
+        context.koraDataStore.edit {
+            it[Keys.REMEMBER_MUTE_STATE] = remember
+            if (!remember) {
+                it[Keys.MUTE_LOCKED] = false
+            }
+        }
+    }
+
+    suspend fun setMuteLocked(muted: Boolean) {
+        context.koraDataStore.edit { it[Keys.MUTE_LOCKED] = muted }
+    }
+
+    suspend fun setSortOrderForSource(sourceId: String, sort: SortOrder) {
+        context.koraDataStore.edit { prefs ->
+            val current = deserializeSortOrders(prefs[Keys.SORT_ORDER_BY_SOURCE].orEmpty()).toMutableMap()
+            if (sort == SortOrder.DEFAULT) {
+                current.remove(sourceId)
+            } else {
+                current[sourceId] = sort
+            }
+            prefs[Keys.SORT_ORDER_BY_SOURCE] = serializeSortOrders(current)
+        }
+    }
+
+    private fun serializeSortOrders(map: Map<String, SortOrder>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v.name) }
+        return obj.toString()
+    }
+
+    private fun deserializeSortOrders(json: String): Map<String, SortOrder> {
+        if (json.isBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(json)
+            val result = mutableMapOf<String, SortOrder>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                runCatching { SortOrder.valueOf(obj.optString(key)) }.getOrNull()?.let { sort ->
+                    result[key] = sort
+                }
+            }
+            result
+        }.getOrDefault(emptyMap())
     }
 
     suspend fun setPhoneGridColumns(columns: Int) {

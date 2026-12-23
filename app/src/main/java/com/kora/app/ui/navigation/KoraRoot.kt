@@ -157,7 +157,8 @@ private fun KoraRootContent(
     var lastOpenedSourceId by remember { mutableStateOf<String?>(null) }
     var activePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
     var isSwitchingLive by remember { mutableStateOf(false) }
-    var isMuteLocked by remember { mutableStateOf(false) }
+    var sessionMuted by remember { mutableStateOf(false) }
+    val isMuteLocked = if (settings.rememberMuteState) settings.muteLocked else sessionMuted
     val prefetchedLiveStreams = remember { mutableMapOf<String, PrefetchedLiveEntry>() }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -167,6 +168,13 @@ private fun KoraRootContent(
     val scope = rememberCoroutineScope()
     val allSources = remember(settings.customSources) { BuiltInSources.all + settings.customSources }
 
+    fun updateMute(muted: Boolean) {
+        sessionMuted = muted
+        if (settings.rememberMuteState) {
+            scope.launch { settingsRepository.setMuteLocked(muted) }
+        }
+    }
+
     // Initialize KoraLanCast persistence + Wi-Fi LAN socket routing on all devices,
     // and listen for incoming Kora Phone -> Kora TV LAN Cast streams when running on Android TV.
     DisposableEffect(isTvOrWide) {
@@ -175,6 +183,7 @@ private fun KoraRootContent(
         GoogleCastManager.init(context)
         if (isTvOrWide) {
             KoraLanCast.startReceiver(deviceName = Build.MODEL.ifBlank { "Kora TV" }) { payload ->
+                updateMute(payload.muted)
                 activePlayback = ActivePlayback(
                     item = payload.item,
                     streams = payload.streams,
@@ -338,7 +347,7 @@ private fun KoraRootContent(
     fun refreshCurrentLiveStream(playback: ActivePlayback) {
         if (isSwitchingLive || !playback.item.pageUrl.startsWith("http")) return
         prefetchedLiveStreams.remove(playback.item.id)
-        val src = activeSource ?: allSources.firstOrNull { it.id == playback.item.sourceId } ?: return
+        val src = allSources.firstOrNull { it.id == playback.item.sourceId } ?: activeSource ?: return
         val provider = ProviderRegistry.getProvider(context, src)
         isSwitchingLive = true
         scope.launch {
@@ -365,6 +374,9 @@ private fun KoraRootContent(
     }
 
     val onLaunchPlayback: (MediaItem, List<StreamOption>, List<MediaItem>, Int) -> Unit = { item, streams, playlist, index ->
+        if (!settings.rememberMuteState) {
+            sessionMuted = false
+        }
         activePlayback = ActivePlayback(item, streams, playlist, index)
     }
 
@@ -416,6 +428,10 @@ private fun KoraRootContent(
                 onChangeMinDuration = { mins ->
                     scope.launch { settingsRepository.setMinDurationMinutes(mins) }
                 },
+                defaultSortOrder = settings.sortOrderBySource[source.id] ?: SortOrder.DEFAULT,
+                onChangeDefaultSortOrder = { sort ->
+                    scope.launch { settingsRepository.setSortOrderForSource(source.id, sort) }
+                },
                 phoneGridColumns = settings.phoneGridColumns,
                 onChangePhoneGridColumns = { cols ->
                     scope.launch { settingsRepository.setPhoneGridColumns(cols) }
@@ -447,7 +463,8 @@ private fun KoraRootContent(
                     alwaysBestQuality = settings.alwaysBestQuality,
                     isFavorite = isFav,
                     isMuteLocked = isMuteLocked,
-                    onToggleMuteLocked = { isMuteLocked = !isMuteLocked },
+                    onToggleMuteLocked = { updateMute(!isMuteLocked) },
+                    onSetMuteLocked = { updateMute(it) },
                     hasPrevLive = playback.currentIndex > 0,
                     hasNextLive = playback.item.isLive || playback.currentIndex in 0 until playback.playlist.lastIndex,
                     isSwitchingLive = isSwitchingLive,
@@ -481,7 +498,8 @@ private fun KoraRootContent(
             alwaysBestQuality = settings.alwaysBestQuality,
             isFavorite = isFav,
             isMuteLocked = isMuteLocked,
-            onToggleMuteLocked = { isMuteLocked = !isMuteLocked },
+            onToggleMuteLocked = { updateMute(!isMuteLocked) },
+            onSetMuteLocked = { updateMute(it) },
             hasPrevLive = playback.currentIndex > 0,
             hasNextLive = playback.currentIndex in 0 until playback.playlist.lastIndex,
             isSwitchingLive = isSwitchingLive,
@@ -635,6 +653,10 @@ private fun KoraRootContent(
                     },
                     onToggleAlwaysBestQuality = { enabled ->
                         scope.launch { settingsRepository.setAlwaysBestQuality(enabled) }
+                    },
+                    onToggleRememberMute = { enabled ->
+                        if (!enabled) sessionMuted = false
+                        scope.launch { settingsRepository.setRememberMuteState(enabled) }
                     },
                     onSelectMinDuration = { mins ->
                         scope.launch { settingsRepository.setMinDurationMinutes(mins) }

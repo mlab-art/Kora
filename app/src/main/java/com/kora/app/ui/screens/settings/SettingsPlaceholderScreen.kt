@@ -1,5 +1,8 @@
 package com.kora.app.ui.screens.settings
 
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -15,12 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Devices
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Pin
 import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -30,22 +35,29 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import coil.Coil
+import coil.annotation.ExperimentalCoilApi
 import com.kora.app.BuildConfig
 import com.kora.app.core.i18n.AppLanguage
 import com.kora.app.core.i18n.LocalAppLanguage
 import com.kora.app.core.i18n.tr
+import com.kora.app.core.i18n.trSync
 import com.kora.app.core.theme.AccentCrimson
 import com.kora.app.core.theme.SurfaceDark
 import com.kora.app.core.theme.SurfaceVariantDark
@@ -55,8 +67,15 @@ import com.kora.app.core.ui.InterfaceMode
 import com.kora.app.core.ui.TvFocusableCard
 import com.kora.app.data.downloads.FileManagerHelper
 import com.kora.app.data.downloads.InstalledFileManager
+import com.kora.app.data.network.HttpClient
 import com.kora.app.data.settings.AppSettings
 import com.kora.app.ui.screens.lock.SetPinDialog
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 
 @Composable
 fun SettingsScreen(
@@ -71,16 +90,28 @@ fun SettingsScreen(
     onSelectInterfaceMode: (InterfaceMode) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleAlwaysBestQuality: (Boolean) -> Unit,
+    onToggleRememberMute: (Boolean) -> Unit,
     onSelectMinDuration: (Int) -> Unit,
     onLockNow: () -> Unit
 ) {
     val context = LocalContext.current
     val lang = LocalAppLanguage.current
+    val scope = rememberCoroutineScope()
     var showSetPinDialog by remember { mutableStateOf(false) }
     var showFileManagerDialog by remember { mutableStateOf(false) }
     var showInterfaceModeDialog by remember { mutableStateOf(false) }
     var showLanguageDialog by remember { mutableStateOf(false) }
     var showDurationDialog by remember { mutableStateOf(false) }
+
+    var cacheBytes by remember { mutableLongStateOf(-1L) }
+    var cacheClearedNow by remember { mutableStateOf(false) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusText by remember { mutableStateOf<String?>(null) }
+    var availableUpdate by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
+
+    LaunchedEffect(Unit) {
+        cacheBytes = withContext(Dispatchers.IO) { computeDirSize(context.cacheDir) }
+    }
 
     val fileManagerSubtitle = if (settings.defaultFileManagerPackage.isBlank()) {
         tr("Спрашивать каждый раз (CX Проводник, сеть и др.)", "Ask every time (CX Explorer, network shares, etc.)")
@@ -160,6 +191,18 @@ fun SettingsScreen(
 
         item {
             SettingToggleItem(
+                title = tr("Запоминать беззвучный режим", "Remember Mute Mode"),
+                subtitle = tr(
+                    "Сохранять выключенный звук между видео и перезапусками",
+                    "Keep muted state across videos and app restarts"
+                ),
+                checked = settings.rememberMuteState,
+                onCheckedChange = onToggleRememberMute
+            )
+        }
+
+        item {
+            SettingToggleItem(
                 title = tr("Блокировка входа (PIN / Биометрия)", "App Lock (PIN / Biometrics)"),
                 subtitle = if (settings.hasPin) {
                     tr("Запрашивать PIN-код при запуске", "Require PIN on startup")
@@ -206,15 +249,6 @@ fun SettingsScreen(
                     onClick = { showSetPinDialog = true }
                 )
             }
-
-            item {
-                SettingActionItem(
-                    title = tr("Заблокировать сейчас", "Lock Now"),
-                    subtitle = tr("Проверить экран блокировки прямо сейчас", "Test lock screen immediately"),
-                    icon = Icons.Rounded.Lock,
-                    onClick = onLockNow
-                )
-            }
         }
 
         item {
@@ -223,6 +257,71 @@ fun SettingsScreen(
                 subtitle = tr("Скрывать экран в недавних приложениях (FLAG_SECURE)", "Hide screen in recent apps (FLAG_SECURE)"),
                 checked = settings.secureScreen,
                 onCheckedChange = onToggleSecureScreen
+            )
+        }
+
+        item {
+            val cacheSubtitle = when {
+                cacheClearedNow -> tr("Кэш очищен", "Cache cleared")
+                cacheBytes < 0L -> tr("Подсчёт размера...", "Calculating size...")
+                else -> tr("Занято: ${formatCacheSize(cacheBytes)}", "Used: ${formatCacheSize(cacheBytes)}")
+            }
+            SettingActionItem(
+                title = tr("Очистить кэш превью", "Clear Preview Cache"),
+                subtitle = cacheSubtitle,
+                icon = Icons.Rounded.DeleteSweep,
+                onClick = {
+                    scope.launch {
+                        clearPreviewCache(context)
+                        cacheBytes = withContext(Dispatchers.IO) { computeDirSize(context.cacheDir) }
+                        cacheClearedNow = true
+                    }
+                }
+            )
+        }
+
+        item {
+            val updateSubtitle = when {
+                isCheckingUpdate -> tr("Проверка обновлений на GitHub...", "Checking GitHub for updates...")
+                updateStatusText != null -> updateStatusText!!
+                else -> tr(
+                    "Текущая версия: ${BuildConfig.VERSION_NAME}",
+                    "Current version: ${BuildConfig.VERSION_NAME}"
+                )
+            }
+            SettingActionItem(
+                title = tr("Проверить обновления", "Check for Updates"),
+                subtitle = updateSubtitle,
+                icon = Icons.Rounded.SystemUpdate,
+                onClick = {
+                    if (isCheckingUpdate) return@SettingActionItem
+                    isCheckingUpdate = true
+                    updateStatusText = null
+                    scope.launch {
+                        val result = checkLatestGitHubRelease()
+                        isCheckingUpdate = false
+                        if (result == null) {
+                            updateStatusText = trSync(
+                                lang,
+                                "Не удалось проверить (проверьте интернет)",
+                                "Failed to check (check connection)"
+                            )
+                        } else if (isNewerVersion(result.version, BuildConfig.VERSION_NAME)) {
+                            updateStatusText = trSync(
+                                lang,
+                                "Доступна новая версия: ${result.version}",
+                                "New version available: ${result.version}"
+                            )
+                            availableUpdate = result
+                        } else {
+                            updateStatusText = trSync(
+                                lang,
+                                "Установлена последняя версия (${BuildConfig.VERSION_NAME})",
+                                "You are up to date (${BuildConfig.VERSION_NAME})"
+                            )
+                        }
+                    }
+                }
             )
         }
 
@@ -238,6 +337,22 @@ fun SettingsScreen(
                     .padding(vertical = 8.dp)
             )
         }
+    }
+
+    availableUpdate?.let { rel ->
+        UpdateAvailableDialog(
+            release = rel,
+            onDismiss = { availableUpdate = null },
+            onOpenUrl = { url ->
+                availableUpdate = null
+                runCatching {
+                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                }
+            }
+        )
     }
 
     if (showLanguageDialog) {
@@ -656,5 +771,174 @@ private fun SettingActionItem(
             }
             Icon(icon, contentDescription = null, tint = AccentCrimson)
         }
+    }
+}
+
+private data class GitHubReleaseInfo(
+    val version: String,
+    val htmlUrl: String,
+    val apkDownloadUrl: String?
+)
+
+@Composable
+private fun UpdateAvailableDialog(
+    release: GitHubReleaseInfo,
+    onDismiss: () -> Unit,
+    onOpenUrl: (String) -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 400.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = tr("Доступно обновление", "Update Available"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = tr(
+                        "Вышла новая версия Kora ${release.version} (установлена ${BuildConfig.VERSION_NAME}).",
+                        "A new version Kora ${release.version} is available (installed: ${BuildConfig.VERSION_NAME})."
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvFocusableCard(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f),
+                        containerColor = SurfaceVariantDark,
+                        focusedBorderColor = AccentCrimson,
+                        cornerRadius = 12.dp,
+                        scaleOnFocus = false
+                    ) {
+                        Text(
+                            text = tr("Позже", "Later"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        )
+                    }
+                    TvFocusableCard(
+                        onClick = { onOpenUrl(release.apkDownloadUrl ?: release.htmlUrl) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .focusRequester(firstFocus),
+                        containerColor = AccentCrimson,
+                        focusedBorderColor = Color.White,
+                        cornerRadius = 12.dp,
+                        scaleOnFocus = false
+                    ) {
+                        Text(
+                            text = tr("Скачать", "Download"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private suspend fun checkLatestGitHubRelease(): GitHubReleaseInfo? = withContext(Dispatchers.IO) {
+    runCatching {
+        val raw = HttpClient.fetchString(
+            url = "https://api.github.com/repos/mlab-art/Kora/releases/latest",
+            headers = mapOf(
+                "Accept" to "application/vnd.github+json",
+                "User-Agent" to "Kora/${BuildConfig.VERSION_NAME}"
+            )
+        )
+        val json = JSONObject(raw)
+        val tag = json.optString("tag_name").trim().removePrefix("v").removePrefix("V")
+        val htmlUrl = json.optString("html_url").ifBlank { "https://github.com/mlab-art/Kora/releases/latest" }
+        if (tag.isBlank()) return@runCatching null
+
+        var apkUrl: String? = null
+        val assets = json.optJSONArray("assets")
+        if (assets != null) {
+            for (i in 0 until assets.length()) {
+                val asset = assets.optJSONObject(i) ?: continue
+                val name = asset.optString("name")
+                val dl = asset.optString("browser_download_url")
+                if (name.endsWith(".apk", ignoreCase = true) && dl.startsWith("http")) {
+                    apkUrl = dl
+                    break
+                }
+            }
+        }
+        GitHubReleaseInfo(version = tag, htmlUrl = htmlUrl, apkDownloadUrl = apkUrl)
+    }.getOrNull()
+}
+
+private fun isNewerVersion(remote: String, local: String): Boolean {
+    val rParts = remote.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val lParts = local.split('.').map { it.takeWhile(Char::isDigit).toIntOrNull() ?: 0 }
+    val maxLen = maxOf(rParts.size, lParts.size)
+    for (i in 0 until maxLen) {
+        val rv = rParts.getOrElse(i) { 0 }
+        val lv = lParts.getOrElse(i) { 0 }
+        if (rv != lv) return rv > lv
+    }
+    return false
+}
+
+private fun computeDirSize(dir: File?): Long {
+    if (dir == null || !dir.exists()) return 0L
+    var total = 0L
+    dir.walkTopDown().forEach { file ->
+        if (file.isFile) total += file.length()
+    }
+    return total
+}
+
+@OptIn(ExperimentalCoilApi::class)
+private suspend fun clearPreviewCache(context: Context) = withContext(Dispatchers.IO) {
+    runCatching {
+        val loader = Coil.imageLoader(context)
+        loader.memoryCache?.clear()
+        loader.diskCache?.clear()
+    }
+    runCatching {
+        context.cacheDir?.listFiles()?.forEach { child ->
+            child.deleteRecursively()
+        }
+    }
+}
+
+private fun formatCacheSize(bytes: Long): String {
+    if (bytes <= 0L) return "0 MB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb < 0.1) {
+        val kb = (bytes / 1024.0).coerceAtLeast(1.0)
+        String.format(Locale.US, "%.0f KB", kb)
+    } else {
+        String.format(Locale.US, "%.1f MB", mb)
     }
 }

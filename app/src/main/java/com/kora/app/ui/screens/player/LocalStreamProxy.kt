@@ -950,14 +950,22 @@ object LocalStreamProxy {
         entry: RegisteredStream,
         playlistUrl: String
     ) {
-        val okClient = clientForUrl(playlistUrl)
-        okClient.newCall(buildUpstreamRequest(playlistUrl, entry.stream.headers)).execute().use { resp ->
-            if (!resp.isSuccessful) {
-                writeSimpleError(out, resp.code, resp.message.ifBlank { "Upstream error" })
+        var currentUrl = playlistUrl
+        val okClient = clientForUrl(currentUrl)
+        var resp = okClient.newCall(buildUpstreamRequest(currentUrl, entry.stream.headers)).execute()
+        if ((resp.code == 403 || resp.code == 410 || resp.code == 474) && tryRefreshEntryStream(entry)) {
+            resp.close()
+            currentUrl = entry.stream.url
+            resp = clientForUrl(currentUrl).newCall(buildUpstreamRequest(currentUrl, entry.stream.headers)).execute()
+        }
+        resp.use { finalResp ->
+            if (!finalResp.isSuccessful) {
+                Log.w("KoraDlnaProxy", "serveHlsPlaylist upstream ${finalResp.code} for ${currentUrl.take(80)}")
+                writeSimpleError(out, finalResp.code, finalResp.message.ifBlank { "Upstream error" })
                 return
             }
-            val finalUrl = resp.request.url.toString()
-            val rawText = resp.body?.string().orEmpty()
+            val finalUrl = finalResp.request.url.toString()
+            val rawText = finalResp.body?.string().orEmpty()
             val rewritten = rewriteHlsPlaylist(rawText, finalUrl, entry.proxyBaseUrl, token)
             val bytes = rewritten.toByteArray(Charsets.UTF_8)
 

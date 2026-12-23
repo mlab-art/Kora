@@ -43,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,72 +75,33 @@ fun DownloadsScreen(
     onSuppressNextAutoLock: () -> Unit
 ) {
     val context = LocalContext.current
+    val isCompactPhone = LocalConfiguration.current.screenWidthDp < 600
     val downloads by VideoDownloadManager.downloads.collectAsState()
-    val downloadDir = remember { VideoDownloadManager.getDownloadDir(context) }
     var selectedForActions by remember { mutableStateOf<DownloadedVideo?>(null) }
+    var selectedForExport by remember { mutableStateOf<DownloadedVideo?>(null) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(BackgroundDark)
-            .padding(horizontal = 24.dp, vertical = 18.dp)
+            .padding(horizontal = if (isCompactPhone) 16.dp else 24.dp, vertical = 18.dp)
     ) {
-        // Header row
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = tr("Загрузки", "Downloads"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-                Spacer(Modifier.height(2.dp))
-                val fmLabel = settings.defaultFileManagerName.ifBlank { tr("Спрашивать проводник", "Ask file manager") }
-                Text(
-                    text = tr("Скрыто от галереи (.nomedia) • Проводник: $fmLabel", "Hidden from Gallery (.nomedia) • File manager: $fmLabel"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(Modifier.width(12.dp))
-            TvFocusableCard(
-                onClick = {
-                    FileManagerHelper.openFileManagerApp(
-                        context = context,
-                        preferredPackage = settings.defaultFileManagerPackage,
-                        downloadsDir = downloadDir,
-                        onBeforeLaunch = onSuppressNextAutoLock
-                    )
-                },
-                containerColor = SurfaceVariantDark,
-                focusedBorderColor = AccentCyan,
-                cornerRadius = 12.dp,
-                scaleOnFocus = false
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.FolderOpen,
-                        contentDescription = null,
-                        tint = AccentCyan,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = settings.defaultFileManagerName.ifBlank { tr("Открыть проводник", "Open File Manager") },
-                        style = MaterialTheme.typography.labelLarge,
-                        color = TextPrimary
-                    )
-                }
-            }
+        // Header
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = tr("Загрузки", "Downloads"),
+                style = MaterialTheme.typography.headlineMedium,
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = tr("Защищённое хранилище", "Private vault"),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -182,6 +144,7 @@ fun DownloadsScreen(
                 items(downloads, key = { it.id }) { item ->
                     DownloadItemRow(
                         item = item,
+                        isCompactPhone = isCompactPhone,
                         onOpen = {
                             if (item.status == DownloadStatus.COMPLETED) {
                                 onPlayOffline(item)
@@ -190,12 +153,7 @@ fun DownloadsScreen(
                             }
                         },
                         onExport = {
-                            FileManagerHelper.exportToFileManager(
-                                context = context,
-                                file = File(item.filePath),
-                                preferredPackage = settings.defaultFileManagerPackage,
-                                onBeforeLaunch = onSuppressNextAutoLock
-                            )
+                            selectedForExport = item
                         },
                         onCancelOrDelete = {
                             if (item.status == DownloadStatus.DOWNLOADING) {
@@ -221,12 +179,7 @@ fun DownloadsScreen(
             },
             onExport = {
                 selectedForActions = null
-                FileManagerHelper.exportToFileManager(
-                    context = context,
-                    file = File(entry.filePath),
-                    preferredPackage = settings.defaultFileManagerPackage,
-                    onBeforeLaunch = onSuppressNextAutoLock
-                )
+                selectedForExport = entry
             },
             onDelete = {
                 selectedForActions = null
@@ -239,16 +192,146 @@ fun DownloadsScreen(
             onDismiss = { selectedForActions = null }
         )
     }
+
+    selectedForExport?.let { entry ->
+        ExportModeDialog(
+            entry = entry,
+            onCopy = {
+                selectedForExport = null
+                FileManagerHelper.exportToFileManager(
+                    context = context,
+                    file = File(entry.filePath),
+                    preferredPackage = settings.defaultFileManagerPackage,
+                    onBeforeLaunch = onSuppressNextAutoLock
+                )
+            },
+            onMoveAndDelete = {
+                selectedForExport = null
+                val tempFile = VideoDownloadManager.moveToTempExportAndRemove(entry)
+                if (tempFile != null) {
+                    FileManagerHelper.exportToFileManager(
+                        context = context,
+                        file = tempFile,
+                        preferredPackage = settings.defaultFileManagerPackage,
+                        onBeforeLaunch = onSuppressNextAutoLock
+                    )
+                }
+            },
+            onDismiss = { selectedForExport = null }
+        )
+    }
 }
 
 @Composable
 private fun DownloadItemRow(
     item: DownloadedVideo,
+    isCompactPhone: Boolean,
     onOpen: () -> Unit,
     onExport: () -> Unit,
     onCancelOrDelete: () -> Unit,
     onShowActions: () -> Unit
 ) {
+    if (isCompactPhone) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(SurfaceDark)
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            TvFocusableCard(
+                onClick = onOpen,
+                modifier = Modifier.fillMaxWidth(),
+                containerColor = SurfaceVariantDark,
+                focusedBorderColor = AccentCrimson,
+                cornerRadius = 12.dp,
+                scaleOnFocus = false
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    DownloadThumbBox(item = item, widthDp = 112, heightDp = 64)
+                    Spacer(Modifier.width(12.dp))
+                    DownloadInfoColumn(item = item, modifier = Modifier.weight(1f))
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (item.status == DownloadStatus.COMPLETED) {
+                    TvFocusableCard(
+                        onClick = onExport,
+                        modifier = Modifier.weight(1f),
+                        containerColor = SurfaceVariantDark,
+                        focusedBorderColor = AccentCyan,
+                        cornerRadius = 12.dp,
+                        scaleOnFocus = false
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DriveFileMove,
+                                contentDescription = tr("Сохранить в…", "Export"),
+                                tint = AccentCyan,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = tr("Сохранить в…", "Export…"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = TextPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                TvFocusableCard(
+                    onClick = onCancelOrDelete,
+                    modifier = Modifier.weight(if (item.status == DownloadStatus.COMPLETED) 0.72f else 1f),
+                    containerColor = SurfaceVariantDark,
+                    focusedBorderColor = AccentCrimson,
+                    cornerRadius = 12.dp,
+                    scaleOnFocus = false
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (item.status == DownloadStatus.DOWNLOADING) Icons.Rounded.Close else Icons.Rounded.Delete,
+                            contentDescription = if (item.status == DownloadStatus.DOWNLOADING) tr("Отменить", "Cancel") else tr("Удалить", "Delete"),
+                            tint = AccentCrimson,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (item.status == DownloadStatus.DOWNLOADING) tr("Отменить", "Cancel") else tr("Удалить", "Delete"),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = AccentCrimson,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -273,119 +356,9 @@ private fun DownloadItemRow(
                     .padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(width = 128.dp, height = 74.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFF141722))
-                ) {
-                    if (item.thumbnailUrl.isNotBlank()) {
-                        AsyncImage(
-                            model = item.thumbnailUrl,
-                            contentDescription = item.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    if (item.status == DownloadStatus.COMPLETED) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(34.dp)
-                                .clip(RoundedCornerShape(17.dp))
-                                .background(Color.Black.copy(alpha = 0.6f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.PlayArrow,
-                                contentDescription = null,
-                                tint = Color.White,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(5.dp)
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
-                            .padding(horizontal = 5.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = item.quality,
-                            color = Color.White,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-
+                DownloadThumbBox(item = item, widthDp = 128, heightDp = 74)
                 Spacer(Modifier.width(12.dp))
-
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.height(6.dp))
-
-                    when (item.status) {
-                        DownloadStatus.DOWNLOADING -> {
-                            val pctInt = (item.progress * 100).toInt().coerceIn(0, 100)
-                            val sizeText = if (item.totalBytes > 0) {
-                                "${VideoDownloadManager.formatBytes(item.downloadedBytes)} / ${VideoDownloadManager.formatBytes(item.totalBytes)} ($pctInt%)"
-                            } else {
-                                "${VideoDownloadManager.formatBytes(item.downloadedBytes)} ($pctInt%)"
-                            }
-                            Text(
-                                text = "Скачивание • $sizeText",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AccentCyan
-                            )
-                            Spacer(Modifier.height(6.dp))
-                            LinearProgressIndicator(
-                                progress = { item.progress.coerceIn(0f, 1f) },
-                                color = AccentCyan,
-                                trackColor = Color.White.copy(alpha = 0.14f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(5.dp)
-                                    .clip(RoundedCornerShape(3.dp))
-                            )
-                        }
-                        DownloadStatus.COMPLETED -> {
-                            val sizeStr = VideoDownloadManager.formatBytes(
-                                File(item.filePath).length().takeIf { it > 0 } ?: item.downloadedBytes
-                            )
-                            val dur = item.durationLabel?.let { " • $it" }.orEmpty()
-                            Text(
-                                text = "Готово • $sizeStr$dur",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color(0xFF4ADE80)
-                            )
-                        }
-                        DownloadStatus.FAILED -> {
-                            Text(
-                                text = "Ошибка: ${item.errorMessage ?: "не удалось скачать"}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AccentCrimson,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        DownloadStatus.CANCELLED -> {
-                            Text(
-                                text = "Отменено",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = AccentAmber
-                            )
-                        }
-                    }
-                }
+                DownloadInfoColumn(item = item, modifier = Modifier.weight(1f))
             }
         }
 
@@ -404,13 +377,13 @@ private fun DownloadItemRow(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.DriveFileMove,
-                        contentDescription = "В проводник / сеть",
+                        contentDescription = tr("Сохранить в…", "Export"),
                         tint = AccentCyan,
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Сохранить в…",
+                        text = tr("Сохранить в…", "Export…"),
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary
                     )
@@ -431,9 +404,138 @@ private fun DownloadItemRow(
             ) {
                 Icon(
                     imageVector = if (item.status == DownloadStatus.DOWNLOADING) Icons.Rounded.Close else Icons.Rounded.Delete,
-                    contentDescription = if (item.status == DownloadStatus.DOWNLOADING) "Отменить" else "Удалить",
+                    contentDescription = if (item.status == DownloadStatus.DOWNLOADING) tr("Отменить", "Cancel") else tr("Удалить", "Delete"),
                     tint = AccentCrimson,
                     modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DownloadThumbBox(
+    item: DownloadedVideo,
+    widthDp: Int,
+    heightDp: Int
+) {
+    Box(
+        modifier = Modifier
+            .size(width = widthDp.dp, height = heightDp.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xFF141722))
+    ) {
+        if (item.thumbnailUrl.isNotBlank()) {
+            AsyncImage(
+                model = item.thumbnailUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+        if (item.status == DownloadStatus.COMPLETED) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.Black.copy(alpha = 0.6f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.PlayArrow,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(5.dp)
+                .clip(RoundedCornerShape(5.dp))
+                .background(Color.Black.copy(alpha = 0.72f))
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+        ) {
+            Text(
+                text = item.quality,
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun DownloadInfoColumn(
+    item: DownloadedVideo,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Spacer(Modifier.height(6.dp))
+
+        when (item.status) {
+            DownloadStatus.DOWNLOADING -> {
+                val pctInt = (item.progress * 100).toInt().coerceIn(0, 100)
+                val sizeText = if (item.totalBytes > 0) {
+                    "${VideoDownloadManager.formatBytes(item.downloadedBytes)} / ${VideoDownloadManager.formatBytes(item.totalBytes)} ($pctInt%)"
+                } else {
+                    "${VideoDownloadManager.formatBytes(item.downloadedBytes)} ($pctInt%)"
+                }
+                Text(
+                    text = "${tr("Скачивание", "Downloading")} • $sizeText",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentCyan,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    progress = { item.progress.coerceIn(0f, 1f) },
+                    color = AccentCyan,
+                    trackColor = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                )
+            }
+            DownloadStatus.COMPLETED -> {
+                val sizeStr = VideoDownloadManager.formatBytes(
+                    File(item.filePath).length().takeIf { it > 0 } ?: item.downloadedBytes
+                )
+                val dur = item.durationLabel?.let { " • $it" }.orEmpty()
+                Text(
+                    text = "${tr("Готово", "Ready")} • $sizeStr$dur",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color(0xFF4ADE80),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DownloadStatus.FAILED -> {
+                Text(
+                    text = "${tr("Ошибка", "Error")}: ${item.errorMessage ?: tr("не удалось скачать", "download failed")}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentCrimson,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            DownloadStatus.CANCELLED -> {
+                Text(
+                    text = tr("Отменено", "Cancelled"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AccentAmber
                 )
             }
         }
@@ -540,6 +642,110 @@ private fun DownloadActionsDialog(
                 ) {
                     Text(
                         text = "Закрыть",
+                        color = TextSecondary,
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportModeDialog(
+    entry: DownloadedVideo,
+    onCopy: () -> Unit,
+    onMoveAndDelete: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val firstFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { firstFocus.requestFocus() }
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = SurfaceDark,
+            tonalElevation = 8.dp,
+            modifier = Modifier
+                .widthIn(max = 440.dp)
+                .fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = tr("Экспорт в файловый менеджер", "Export to File Manager"),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary
+                )
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                TvFocusableCard(
+                    onClick = onCopy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(firstFocus),
+                    containerColor = SurfaceVariantDark,
+                    focusedBorderColor = AccentCyan,
+                    cornerRadius = 12.dp,
+                    scaleOnFocus = false
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(
+                            text = tr("Скопировать в проводник", "Copy to File Manager"),
+                            color = TextPrimary,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = tr("Оставить копию в защищённом хранилище Kora", "Keep a copy in Kora private vault"),
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                TvFocusableCard(
+                    onClick = onMoveAndDelete,
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = SurfaceVariantDark,
+                    focusedBorderColor = AccentCrimson,
+                    cornerRadius = 12.dp,
+                    scaleOnFocus = false
+                ) {
+                    Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        Text(
+                            text = tr("Переместить и удалить из приватной папки", "Move & delete from private vault"),
+                            color = AccentCrimson,
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = tr("Освободить место в Kora после передачи в проводник", "Free up space in Kora after handing off to File Manager"),
+                            color = TextSecondary,
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                TvFocusableCard(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = SurfaceVariantDark,
+                    focusedBorderColor = AccentCyan,
+                    cornerRadius = 12.dp,
+                    scaleOnFocus = false
+                ) {
+                    Text(
+                        text = tr("Отмена", "Cancel"),
                         color = TextSecondary,
                         style = MaterialTheme.typography.titleSmall,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)

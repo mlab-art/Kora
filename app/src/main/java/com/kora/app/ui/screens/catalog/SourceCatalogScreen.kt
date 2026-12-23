@@ -45,6 +45,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -164,6 +165,8 @@ fun SourceCatalogScreen(
     isPlayerVisible: Boolean = false,
     minDurationMinutes: Int = 0,
     onChangeMinDuration: (Int) -> Unit = {},
+    defaultSortOrder: SortOrder = SortOrder.DEFAULT,
+    onChangeDefaultSortOrder: (SortOrder) -> Unit = {},
     phoneGridColumns: Int = 2,
     onChangePhoneGridColumns: (Int) -> Unit = {},
     favoriteIds: Set<String> = emptySet(),
@@ -179,7 +182,7 @@ fun SourceCatalogScreen(
 
     var categories by remember(source.id) { mutableStateOf<List<MediaCategory>>(emptyList()) }
     var selectedCategory by remember(source.id) { mutableStateOf<MediaCategory?>(null) }
-    var selectedSort by remember(source.id) { mutableStateOf(SortOrder.DEFAULT) }
+    var selectedSort by remember(source.id) { mutableStateOf(defaultSortOrder) }
     var selectedOrientation by remember(source.id) { mutableStateOf(ContentOrientation.STRAIGHT) }
     var searchVisible by remember(source.id) { mutableStateOf(false) }
     var searchQuery by remember(source.id) { mutableStateOf(TextFieldValue("")) }
@@ -296,7 +299,7 @@ fun SourceCatalogScreen(
                 val query = activeSearch
                 var pageToFetch = page
                 val collected = mutableListOf<MediaItem>()
-                val maxExtraPages = if (!isLiveCamSource && minDurationMinutes > 0 && !append) 2 else 0
+                val maxExtraPages = if (!isLiveCamSource && minDurationMinutes > 0) 2 else 0
 
                 for (attempt in 0..maxExtraPages) {
                     val raw = if (!query.isNullOrBlank()) {
@@ -628,9 +631,34 @@ fun SourceCatalogScreen(
                     val gridHorizPad = if (isCompactCard) 10.dp else 16.dp
                     val gridSpacingX = if (isCompactCard) 8.dp else 12.dp
                     val gridSpacingY = if (isCompactCard) 10.dp else 14.dp
+                    val gridState = rememberLazyGridState()
+                    val itemFocusRequesters = remember(source.id) { mutableMapOf<Int, FocusRequester>() }
+                    val loadMoreFocus = remember { FocusRequester() }
+                    var pendingFocusIndex by remember(source.id) { mutableStateOf<Int?>(null) }
+                    var lastFocusedColumn by remember(source.id) { mutableIntStateOf(0) }
+
+                    LaunchedEffect(pendingFocusIndex, items.size) {
+                        val target = pendingFocusIndex ?: return@LaunchedEffect
+                        if (target !in items.indices) return@LaunchedEffect
+                        // Ensure target row is visible in the viewport, then lock focus strictly onto that exact column index
+                        val visibleIndices = gridState.layoutInfo.visibleItemsInfo.map { it.index }
+                        if (target !in visibleIndices) {
+                            gridState.scrollToItem((target - columns).coerceAtLeast(0))
+                        }
+                        repeat(5) {
+                            val ok = runCatching { itemFocusRequesters[target]?.requestFocus() }.isSuccess
+                            if (ok) {
+                                pendingFocusIndex = null
+                                return@LaunchedEffect
+                            }
+                            delay(28)
+                        }
+                        pendingFocusIndex = null
+                    }
 
                     LazyVerticalGrid(
                         columns = GridCells.Fixed(columns),
+                        state = gridState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
                             start = gridHorizPad,
@@ -644,24 +672,70 @@ fun SourceCatalogScreen(
                         itemsIndexed(items, key = { _, it -> it.id }) { index, item ->
                             val isLeftEdgeCard = isTv && (index % columns == 0)
                             val isRightEdgeCard = isTv && ((index + 1) % columns == 0 || index == items.lastIndex)
-                            var cardModifier: Modifier = Modifier.onPreviewKeyEvent { event ->
-                                if (event.type == KeyEventType.KeyDown) {
-                                    when {
-                                        isRightEdgeCard && event.key == Key.DirectionRight -> {
-                                            drawerReturnItemId = item.id
-                                            filterSubScreen = FilterSubScreen.MAIN
-                                            filterPanelOpen = true
-                                            true
-                                        }
-                                        isLeftEdgeCard && event.key == Key.DirectionLeft -> {
-                                            drawerReturnItemId = item.id
-                                            navDrawerOpen = true
-                                            true
-                                        }
-                                        else -> false
-                                    }
-                                } else false
+                            val itemRequester = remember(index) {
+                                itemFocusRequesters.getOrPut(index) { FocusRequester() }
                             }
+                            var cardModifier: Modifier = Modifier
+                                .focusRequester(itemRequester)
+                                .onPreviewKeyEvent { event ->
+                                    if (event.type == KeyEventType.KeyDown) {
+                                        when {
+                                            isTv && event.key == Key.DirectionDown -> {
+                                                lastFocusedColumn = index % columns
+                                                val nextIndex = index + columns
+                                                val currentRow = index / columns
+                                                val lastRow = items.lastIndex / columns
+                                                when {
+                                                    nextIndex < items.size -> {
+                                                        val immediate = runCatching {
+                                                            itemFocusRequesters[nextIndex]?.requestFocus()
+                                                        }.isSuccess
+                                                        if (!immediate) pendingFocusIndex = nextIndex
+                                                    }
+                                                    currentRow < lastRow -> {
+                                                        // Partial last row exists below: land on its last card instead of skipping straight to Load More
+                                                        val target = items.lastIndex
+                                                        val immediate = runCatching {
+                                                            itemFocusRequesters[target]?.requestFocus()
+                                                        }.isSuccess
+                                                        if (!immediate) pendingFocusIndex = target
+                                                    }
+                                                    else -> {
+                                                        runCatching { loadMoreFocus.requestFocus() }
+                                                    }
+                                                }
+                                                true
+                                            }
+                                            isTv && event.key == Key.DirectionUp -> {
+                                                lastFocusedColumn = index % columns
+                                                val prevIndex = index - columns
+                                                if (prevIndex >= 0) {
+                                                    val immediate = runCatching {
+                                                        itemFocusRequesters[prevIndex]?.requestFocus()
+                                                    }.isSuccess
+                                                    if (!immediate) {
+                                                        pendingFocusIndex = prevIndex
+                                                    }
+                                                    true
+                                                } else {
+                                                    false
+                                                }
+                                            }
+                                            isRightEdgeCard && event.key == Key.DirectionRight -> {
+                                                drawerReturnItemId = item.id
+                                                filterSubScreen = FilterSubScreen.MAIN
+                                                filterPanelOpen = true
+                                                true
+                                            }
+                                            isLeftEdgeCard && event.key == Key.DirectionLeft -> {
+                                                drawerReturnItemId = item.id
+                                                navDrawerOpen = true
+                                                true
+                                            }
+                                            else -> false
+                                        }
+                                    } else false
+                                }
                             if (index == 0) {
                                 cardModifier = cardModifier.focusRequester(firstVideoFocus)
                             }
@@ -717,7 +791,26 @@ fun SourceCatalogScreen(
                                     )
                                 } else {
                                     TvFocusableCard(
-                                        onClick = { loadPage(currentPage + 1, append = true) },
+                                        onClick = {
+                                            val firstNewIndex = items.size
+                                            pendingFocusIndex = if (firstNewIndex % columns == 0) {
+                                                firstNewIndex + lastFocusedColumn
+                                            } else {
+                                                firstNewIndex
+                                            }
+                                            loadPage(currentPage + 1, append = true)
+                                        },
+                                        modifier = Modifier
+                                            .focusRequester(loadMoreFocus)
+                                            .onPreviewKeyEvent { event ->
+                                                if (isTv && event.type == KeyEventType.KeyDown && event.key == Key.DirectionUp && items.isNotEmpty()) {
+                                                    val lastRowStart = ((items.lastIndex) / columns) * columns
+                                                    val target = (lastRowStart + lastFocusedColumn).coerceAtMost(items.lastIndex)
+                                                    val ok = runCatching { itemFocusRequesters[target]?.requestFocus() }.isSuccess
+                                                    if (!ok) pendingFocusIndex = target
+                                                    true
+                                                } else false
+                                            },
                                         containerColor = SurfaceVariantDark,
                                         focusedBorderColor = AccentCrimson,
                                         cornerRadius = 14.dp
@@ -837,6 +930,7 @@ fun SourceCatalogScreen(
                     onSubScreenChange = { filterSubScreen = it },
                     onSelectSort = { sort ->
                         selectedSort = sort
+                        onChangeDefaultSortOrder(sort)
                     },
                     onSelectOrientation = { orientation ->
                         selectedCategory = null
@@ -852,6 +946,7 @@ fun SourceCatalogScreen(
                     onResetFilters = {
                         selectedCategory = null
                         selectedSort = SortOrder.DEFAULT
+                        onChangeDefaultSortOrder(SortOrder.DEFAULT)
                         selectedOrientation = ContentOrientation.STRAIGHT
                         activeSearch = null
                         searchQuery = TextFieldValue("")
@@ -2014,7 +2109,7 @@ private fun MediaCard(
 
         LaunchedEffect(isFocused, allowMiniPreview, item.previewVideoUrl) {
             if (isFocused && allowMiniPreview && !item.previewVideoUrl.isNullOrBlank()) {
-                delay(550)
+                delay(850)
                 showMiniPreview = true
             } else {
                 showMiniPreview = false
@@ -2028,15 +2123,18 @@ private fun MediaCard(
                     .aspectRatio(16f / 9f)
                     .background(SurfaceVariantDark)
             ) {
+                // Subtle placeholder icon shown while thumbnail loads or if external CDN times out
+                Icon(
+                    imageVector = Icons.Rounded.Visibility,
+                    contentDescription = null,
+                    tint = TextSecondary.copy(alpha = 0.22f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(28.dp)
+                )
                 val cardContext = LocalContext.current
                 val previewUrl = item.previewVideoUrl?.takeIf { it.startsWith("http") }
-                val isKnownBlockedThumbHost = remember(item.thumbnailUrl) {
-                    item.thumbnailUrl.contains("ic-vt-nss.xhcdn.com", ignoreCase = true) ||
-                        item.thumbnailUrl.contains("pix-cdn77.rdtcdn.com", ignoreCase = true)
-                }
-                var useExoFrameFallback by remember(item.id) {
-                    mutableStateOf(previewUrl != null && isKnownBlockedThumbHost)
-                }
+                var useExoFrameFallback by remember(item.id) { mutableStateOf(false) }
 
                 if (useExoFrameFallback && previewUrl != null) {
                     ExoPlayerFrameThumbnail(
@@ -2048,10 +2146,11 @@ private fun MediaCard(
                     val imageRequest = remember(item.thumbnailUrl, refererUrl) {
                         ImageRequest.Builder(cardContext)
                             .data(item.thumbnailUrl)
+                            .size(480, 270)
                             .addHeader("Referer", refererUrl)
                             .addHeader("User-Agent", HttpClient.DEFAULT_USER_AGENT)
                             .addHeader("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
-                            .crossfade(true)
+                            .crossfade(false)
                             .build()
                     }
                     AsyncImage(
@@ -2181,6 +2280,7 @@ private fun MediaCard(
                 fontSize = if (compact) 11.sp else 13.sp,
                 lineHeight = if (compact) 14.sp else 17.sp,
                 color = TextPrimary,
+                minLines = 2,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(

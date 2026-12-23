@@ -13,6 +13,8 @@ import com.kora.app.domain.model.StreamOption
 import com.kora.app.domain.provider.MediaProvider
 import org.jsoup.Jsoup
 import java.net.URLEncoder
+import java.time.YearMonth
+import java.time.format.DateTimeFormatter
 
 class XNXXProvider(
     private val context: Context,
@@ -91,14 +93,15 @@ class XNXXProvider(
         page: Int
     ): List<MediaItem> {
         val p = (page - 1).coerceAtLeast(0)
+        val bestMonth = YearMonth.now().minusMonths(1).format(DateTimeFormatter.ofPattern("yyyy-MM"))
         val url = when {
             category != null -> {
                 if (p == 0) category.url else "${category.url.trimEnd('/')}/$p"
             }
             orientation == ContentOrientation.GAY -> if (p == 0) "${source.baseUrl}/search/gay" else "${source.baseUrl}/search/gay/$p"
             orientation == ContentOrientation.TRANS -> if (p == 0) "${source.baseUrl}/search/shemale" else "${source.baseUrl}/search/shemale/$p"
-            sort == SortOrder.TOP_RATED -> "${source.baseUrl}/best/$p"
-            sort == SortOrder.NEWEST -> "${source.baseUrl}/hits/$p"
+            sort == SortOrder.TOP_RATED -> "${source.baseUrl}/best/$bestMonth/$p"
+            sort == SortOrder.NEWEST -> if (p == 0) "${source.baseUrl}/hits" else "${source.baseUrl}/hits/$p"
             else -> if (p == 0) "${source.baseUrl}/todays-selection" else "${source.baseUrl}/hits/$p"
         }
         val items = runCatching { parseBlocks(HttpClient.fetchString(url)) }.getOrDefault(emptyList())
@@ -226,7 +229,7 @@ class XNXXProvider(
         val doc = Jsoup.parse(html, source.baseUrl)
         val items = mutableListOf<MediaItem>()
         doc.select("div.thumb-block").forEach { block ->
-            val link = block.selectFirst("div.thumb a[href*='/video-'], div.thumb-under p a[href*='/video-'], a[href*='/video-']")
+            val link = block.selectFirst("div.thumb a[href*='/video-'], div.thumb-under a.title[href*='/video-'], div.thumb-under a[href*='/video-'], a[href*='/video-']")
                 ?: return@forEach
             val pageUrl = link.absUrl("href").trim()
             if (!pageUrl.startsWith("http") || !pageUrl.contains("/video-")) return@forEach
@@ -235,18 +238,30 @@ class XNXXProvider(
                 ?: Regex("""video_(\d{5,12})""").find(block.id())?.groupValues?.get(1)
                 ?: Regex("""id_video=(\d{5,12})""").find(block.outerHtml())?.groupValues?.get(1)
 
-            val title = block.selectFirst("div.thumb-under p a[href*='/video-']")?.attr("title")?.ifBlank { null }
-                ?: block.selectFirst("div.thumb-under p a[href*='/video-']")?.text()?.trim()?.ifBlank { null }
-                ?: block.selectFirst("div.thumb-under p a")?.attr("title")?.ifBlank { null }
-                ?: block.selectFirst("div.thumb-under p a")?.text()?.trim().orEmpty()
             val img = block.selectFirst("img")
+            val titleEl = block.selectFirst("div.thumb-under a.title")
+                ?: block.selectFirst("div.thumb-under p a[href*='/video-']")
+                ?: block.selectFirst("div.thumb-under a[href*='/video-']")
+                ?: block.selectFirst("div.thumb-under p a")
+            val title = titleEl?.attr("title")?.trim()?.ifBlank { null }
+                ?: titleEl?.text()?.trim()?.ifBlank { null }
+                ?: img?.attr("alt")?.trim()?.ifBlank { null }
+                ?: ""
+
             val rawThumb = img?.attr("data-src")?.ifBlank { null }
+                ?: block.selectFirst("picture source[data-srcset]")?.attr("data-srcset")?.substringBefore(" ")?.trim()?.ifBlank { null }
                 ?: img?.attr("src").orEmpty()
             val thumb = rawThumb.replace("THUMBNUM", "1")
-            val meta = block.selectFirst("p.metadata")?.text().orEmpty()
+            val meta = block.selectFirst("div.metadata, p.metadata")?.text().orEmpty()
             val duration = Regex("""\b\d+\s*(?:min|sec)\b|\b\d{1,2}:\d{2}\b""").find(meta)?.value
             val quality = Regex("""\b(?:1080p|720p|4K|HD)\b""", RegexOption.IGNORE_CASE).find(meta)?.value
-            val preview = img?.attr("data-pvv")?.takeIf { it.startsWith("http") }
+            val dataVideoPreview = Regex(""""previewVideo"\s*:\s*"(https?:[^"]+)"""")
+                .find(block.attr("data-video"))
+                ?.groupValues?.get(1)
+                ?.replace("\\/", "/")
+                ?.takeIf { it.startsWith("http") }
+            val preview = dataVideoPreview
+                ?: img?.attr("data-pvv")?.takeIf { it.startsWith("http") }
                 ?: derivePreviewUrl(thumb)
 
             if (title.isNotBlank() && thumb.startsWith("http")) {

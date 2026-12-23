@@ -1,6 +1,9 @@
 package com.kora.app.ui.screens.lock
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,10 +78,17 @@ fun AppLockScreen(
         }
     }
 
+    // Consume Back while locked so underlying KoraRoot / VideoPlayerScreen never receive it
+    BackHandler(enabled = true) { }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(BackgroundDark)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { }
             .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {

@@ -122,14 +122,48 @@ object VideoDownloadManager {
     fun getDownloadDir(context: Context): File = ensureDownloadDir(context)
 
     private fun ensureDownloadDir(context: Context): File {
-        val dir = context.getExternalFilesDir("Kora_Private")
-            ?: File(context.filesDir, "Kora_Private")
+        // Internal app-private storage (/data/data/com.kora.app/files/Kora_Private):
+        // completely invisible to Gallery, file managers, and USB/MTP on all Android versions.
+        val dir = File(context.filesDir, "Kora_Private")
         if (!dir.exists()) dir.mkdirs()
         val nomedia = File(dir, ".nomedia")
         if (!nomedia.exists()) {
             runCatching { nomedia.createNewFile() }
         }
         return dir
+    }
+
+    /**
+     * Atomically moves a private video into export_tmp (0ms rename on same filesystem, zero extra space)
+     * and removes it from the private vault list so user can save it via File Manager without keeping a duplicate.
+     * export_tmp is auto-cleaned after 2 hours on next app init.
+     */
+    fun moveToTempExportAndRemove(entry: DownloadedVideo): File? {
+        val ctx = if (::appContext.isInitialized) appContext else return null
+        val src = File(entry.filePath)
+        if (!src.exists()) return null
+        val exportDir = File(ensureDownloadDir(ctx), "export_tmp").apply {
+            if (!exists()) mkdirs()
+            val nomedia = File(this, ".nomedia")
+            if (!nomedia.exists()) runCatching { nomedia.createNewFile() }
+        }
+        val dst = File(exportDir, src.name)
+        if (dst.exists()) runCatching { dst.delete() }
+        val moved = runCatching { src.renameTo(dst) }.getOrDefault(false)
+        val outFile = if (moved && dst.exists()) {
+            dst
+        } else {
+            runCatching {
+                src.copyTo(dst, overwrite = true)
+                src.delete()
+                dst
+            }.getOrNull()
+        } ?: return null
+
+        activeJobs.remove(entry.id)?.cancel()
+        _downloads.update { list -> list.filterNot { it.id == entry.id } }
+        scope.launch { saveMetadata(ctx, _downloads.value) }
+        return outFile
     }
 
     fun startDownload(

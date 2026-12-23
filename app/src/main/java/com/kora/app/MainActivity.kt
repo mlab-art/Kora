@@ -35,6 +35,7 @@ import com.kora.app.ui.screens.lock.AppLockScreen
 class MainActivity : FragmentActivity() {
 
     private var unlockedSession by mutableStateOf(false)
+    private var hasUnlockedOnce by mutableStateOf(false)
     private var skipNextBackgroundLock = false
     private var latestSettings: AppSettings = AppSettings()
     private var displayManager: DisplayManager? = null
@@ -87,36 +88,51 @@ class MainActivity : FragmentActivity() {
                         )
                     } else {
                         val requiresLock = settings.lockEnabled && settings.hasPin
-                        if (requiresLock && !unlockedSession) {
-                            AppLockScreen(
-                                canUseBiometric = biometricAvailable && settings.biometricEnabled,
-                                onVerifyPin = { pin -> settingsRepo.verifyPin(pin, settings.pinHash) },
-                                onUnlocked = { unlockedSession = true },
-                                onRequestBiometric = {
-                                    val isEn = settings.language == AppLanguage.EN
-                                    BiometricHelper.authenticate(
-                                        activity = this@MainActivity,
-                                        title = if (isEn) "Unlock Kora" else "Вход в Kora",
-                                        subtitle = if (isEn) "Confirm your identity with biometrics" else "Подтвердите личность с помощью биометрии",
-                                        negativeText = if (isEn) "Use PIN" else "Ввести PIN",
-                                        onSuccess = { unlockedSession = true }
-                                    )
-                                }
-                            )
-                        } else {
-                            KoraRoot(
-                                settings = settings,
-                                settingsRepository = settingsRepo,
-                                biometricAvailable = biometricAvailable,
-                                onLockNow = {
-                                    if (settings.lockEnabled && settings.hasPin) {
-                                        unlockedSession = false
+                        val isCurrentlyLocked = requiresLock && !unlockedSession
+                        LaunchedEffect(requiresLock) {
+                            if (!requiresLock) {
+                                hasUnlockedOnce = true
+                            }
+                        }
+                        Box(modifier = Modifier.fillMaxSize()) {
+                            if (hasUnlockedOnce || !requiresLock) {
+                                KoraRoot(
+                                    settings = settings,
+                                    settingsRepository = settingsRepo,
+                                    biometricAvailable = biometricAvailable,
+                                    onLockNow = {
+                                        if (settings.lockEnabled && settings.hasPin) {
+                                            unlockedSession = false
+                                        }
+                                    },
+                                    onSuppressNextAutoLock = {
+                                        skipNextBackgroundLock = true
                                     }
-                                },
-                                onSuppressNextAutoLock = {
-                                    skipNextBackgroundLock = true
-                                }
-                            )
+                                )
+                            }
+                            if (isCurrentlyLocked) {
+                                AppLockScreen(
+                                    canUseBiometric = biometricAvailable && settings.biometricEnabled,
+                                    onVerifyPin = { pin -> settingsRepo.verifyPin(pin, settings.pinHash) },
+                                    onUnlocked = {
+                                        hasUnlockedOnce = true
+                                        unlockedSession = true
+                                    },
+                                    onRequestBiometric = {
+                                        val isEn = settings.language == AppLanguage.EN
+                                        BiometricHelper.authenticate(
+                                            activity = this@MainActivity,
+                                            title = if (isEn) "Unlock Kora" else "Вход в Kora",
+                                            subtitle = if (isEn) "Confirm your identity with biometrics" else "Подтвердите личность с помощью биометрии",
+                                            negativeText = if (isEn) "Use PIN" else "Ввести PIN",
+                                            onSuccess = {
+                                                hasUnlockedOnce = true
+                                                unlockedSession = true
+                                            }
+                                        )
+                                    }
+                                )
+                            }
                         }
                     }
                 }

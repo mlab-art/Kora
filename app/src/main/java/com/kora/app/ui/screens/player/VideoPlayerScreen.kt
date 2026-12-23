@@ -176,6 +176,7 @@ fun VideoPlayerScreen(
     isFavorite: Boolean,
     isMuteLocked: Boolean = false,
     onToggleMuteLocked: () -> Unit = {},
+    onSetMuteLocked: (Boolean) -> Unit = {},
     hasPrevLive: Boolean = false,
     hasNextLive: Boolean = false,
     isSwitchingLive: Boolean = false,
@@ -299,6 +300,7 @@ fun VideoPlayerScreen(
     val hiddenFocus = remember { FocusRequester() }
     val seekBarFocus = remember { FocusRequester() }
     val gearBtnFocus = remember { FocusRequester() }
+    val muteBtnFocus = remember { FocusRequester() }
     val rewindBtnFocus = remember { FocusRequester() }
     val playBtnFocus = remember { FocusRequester() }
     val forwardBtnFocus = remember { FocusRequester() }
@@ -347,6 +349,21 @@ fun VideoPlayerScreen(
         }
     }
 
+    val activeCastDevice by KoraLanCast.activeDevice.collectAsState()
+    val activeCastItemId by KoraLanCast.activeItemId.collectAsState()
+    val activeDlnaDevice by DlnaCastManager.activeDevice.collectAsState()
+    val activeDlnaItemId by DlnaCastManager.activeItemId.collectAsState()
+    val activeGoogleCastDevice by GoogleCastManager.activeDevice.collectAsState()
+    val activeGoogleCastItemId by GoogleCastManager.activeItemId.collectAsState()
+    val isControllingKoraTv = !isTvOrWide && activeCastDevice != null && activeCastItemId == item.id
+    val isControllingDlnaTv = !isTvOrWide && activeDlnaDevice != null && activeDlnaItemId == item.id
+    val isControllingGoogleCast = !isTvOrWide && activeGoogleCastDevice != null && activeGoogleCastItemId == item.id
+    val isControllingCast = isControllingKoraTv || isControllingDlnaTv || isControllingGoogleCast
+    val currentIsControllingCast by rememberUpdatedState(isControllingCast)
+    val currentIsControllingKoraTv by rememberUpdatedState(isControllingKoraTv)
+    val currentIsControllingDlnaTv by rememberUpdatedState(isControllingDlnaTv)
+    val currentIsControllingGoogleCast by rememberUpdatedState(isControllingGoogleCast)
+
     // Swap media source cleanly on the SAME ExoPlayer instance whenever activeStream changes
     LaunchedEffect(exoPlayer, activeStream.url, isWebEmbed) {
         if (isWebEmbed || exoPlayer == null) return@LaunchedEffect
@@ -357,13 +374,23 @@ fun VideoPlayerScreen(
             val fileUri = if (activeStream.url.startsWith("/")) "file://${activeStream.url}" else activeStream.url
             DefaultMediaSourceFactory(context).createMediaSource(Media3Item.fromUri(fileUri))
         } else {
-            val okHttpForStream = if (activeStream.url.contains("doppiocdn", ignoreCase = true)) {
-                HttpClient.client.newBuilder()
-                    .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
-                    .addInterceptor(StripchatMouflonInterceptor)
-                    .build()
-            } else {
-                HttpClient.client
+            val isLanRelay = activeStream.url.startsWith("http://192.168.") ||
+                activeStream.url.startsWith("http://10.") ||
+                activeStream.url.startsWith("http://172.")
+            val okHttpForStream = when {
+                isLanRelay -> {
+                    val b = HttpClient.client.newBuilder()
+                        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+                    KoraLanCast.getLanSocketFactory()?.let { b.socketFactory(it) }
+                    b.build()
+                }
+                activeStream.url.contains("doppiocdn", ignoreCase = true) -> {
+                    HttpClient.client.newBuilder()
+                        .protocols(listOf(okhttp3.Protocol.HTTP_1_1))
+                        .addInterceptor(StripchatMouflonInterceptor)
+                        .build()
+                }
+                else -> HttpClient.client
             }
             val dsFactory = OkHttpDataSource.Factory(okHttpForStream)
                 .setDefaultRequestProperties(activeStream.headers)
@@ -376,7 +403,7 @@ fun VideoPlayerScreen(
         if (resumePositionMs > 0L && !item.isLive) {
             exoPlayer.seekTo(resumePositionMs)
         }
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = !isControllingCast
         exoPlayer.volume = if (isMuteLocked) 0f else 1f
         exoPlayer.prepare()
     }
@@ -385,13 +412,17 @@ fun VideoPlayerScreen(
         exoPlayer?.volume = if (isMuteLocked) 0f else 1f
     }
 
-    // Pause ExoPlayer automatically when app goes to background or phone screen is locked
+    // Pause ExoPlayer automatically when app goes to background or phone screen is locked,
+    // and enforce mute state again when returning from background/lock screen
     val lifecycleOwner = LocalLifecycleOwner.current
+    val latestMuteLocked = rememberUpdatedState(isMuteLocked)
     DisposableEffect(lifecycleOwner, exoPlayer) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
                 exoPlayer?.pause()
                 isPlaying = false
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                exoPlayer?.volume = if (latestMuteLocked.value) 0f else 1f
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -424,7 +455,9 @@ fun VideoPlayerScreen(
             }
 
             override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+                if (!currentIsControllingCast) {
+                    isPlaying = playing
+                }
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -454,19 +487,13 @@ fun VideoPlayerScreen(
         }
     }
 
-    val activeCastDevice by KoraLanCast.activeDevice.collectAsState()
-    val activeCastItemId by KoraLanCast.activeItemId.collectAsState()
-    val activeDlnaDevice by DlnaCastManager.activeDevice.collectAsState()
-    val activeDlnaItemId by DlnaCastManager.activeItemId.collectAsState()
-    val activeGoogleCastDevice by GoogleCastManager.activeDevice.collectAsState()
-    val activeGoogleCastItemId by GoogleCastManager.activeItemId.collectAsState()
-    val isControllingKoraTv = !isTvOrWide && activeCastDevice != null && activeCastItemId == item.id
-    val isControllingDlnaTv = !isTvOrWide && activeDlnaDevice != null && activeDlnaItemId == item.id
-    val isControllingGoogleCast = !isTvOrWide && activeGoogleCastDevice != null && activeGoogleCastItemId == item.id
-    val isControllingCast = isControllingKoraTv || isControllingDlnaTv || isControllingGoogleCast
-    val currentIsControllingKoraTv by rememberUpdatedState(isControllingKoraTv)
-    val currentIsControllingDlnaTv by rememberUpdatedState(isControllingDlnaTv)
-    val currentIsControllingGoogleCast by rememberUpdatedState(isControllingGoogleCast)
+    // Keep local phone player paused while actively casting this exact item to TV
+    LaunchedEffect(exoPlayer, isControllingCast) {
+        if (isControllingCast) {
+            exoPlayer?.pause()
+            isPlaying = true
+        }
+    }
 
     fun notifyRemoteSeek(positionMs: Long) {
         if (currentIsControllingKoraTv) KoraLanCast.sendSeekAsync(positionMs)
@@ -486,12 +513,23 @@ fun VideoPlayerScreen(
         KoraLanCast.remoteCommands.collect { cmd ->
             when (cmd) {
                 is KoraRemoteCommand.Seek -> {
+                    if (exoPlayer.playbackState == Player.STATE_IDLE) {
+                        exoPlayer.prepare()
+                    }
                     exoPlayer.seekTo(cmd.positionMs)
                     currentPosMs = cmd.positionMs
                 }
                 is KoraRemoteCommand.SetPlaying -> {
                     if (cmd.playing) exoPlayer.play() else exoPlayer.pause()
                     isPlaying = cmd.playing
+                }
+                is KoraRemoteCommand.SetMuted -> {
+                    onSetMuteLocked(cmd.muted)
+                    exoPlayer.volume = if (cmd.muted) 0f else 1f
+                }
+                is KoraRemoteCommand.SetVolume -> {
+                    val targetVol = kotlin.math.round(cmd.fraction * maxVolume).toInt().coerceIn(0, maxVolume)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, AudioManager.FLAG_SHOW_UI)
                 }
             }
         }
@@ -519,6 +557,12 @@ fun VideoPlayerScreen(
             ) { }
             isPlaying = !isPlaying
             notifyRemotePlayback(isPlaying)
+        } else if (currentIsControllingCast) {
+            // Remote control mode: keep phone player paused, toggle playback ONLY on TV
+            exoPlayer?.pause()
+            val targetPlaying = !isPlaying
+            isPlaying = targetPlaying
+            notifyRemotePlayback(targetPlaying)
         } else {
             val player = exoPlayer ?: return
             val targetPlaying = !player.isPlaying
@@ -541,16 +585,21 @@ fun VideoPlayerScreen(
 
     // Move focus immediately to SeekBar (or Play button for live streams) when controls appear,
     // and to hiddenFocus when controls hide so D-Pad keys keep working!
+    // Never steal focus back to SeekBar if user already started navigating controls (e.g. moving Left to Mute).
+    var userMovedControlsFocus by remember(item.id) { mutableStateOf(false) }
     LaunchedEffect(showControls, hasSeekBar, showQualityDialog) {
         if (showQualityDialog) return@LaunchedEffect
         delay(40)
         if (showControls) {
-            if (hasSeekBar) {
-                runCatching { seekBarFocus.requestFocus() }
-            } else {
-                runCatching { playBtnFocus.requestFocus() }
+            if (!userMovedControlsFocus) {
+                if (hasSeekBar) {
+                    runCatching { seekBarFocus.requestFocus() }
+                } else {
+                    runCatching { playBtnFocus.requestFocus() }
+                }
             }
         } else {
+            userMovedControlsFocus = false
             runCatching { hiddenFocus.requestFocus() }
         }
     }
@@ -559,8 +608,14 @@ fun VideoPlayerScreen(
         if (exoPlayer == null) return@LaunchedEffect
         while (true) {
             if (gestureMode != GestureMode.SEEK) {
-                currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 if (exoPlayer.duration > 0) durationMs = exoPlayer.duration
+                if (currentIsControllingCast) {
+                    if (isPlaying && !item.isLive && durationMs > 0L) {
+                        currentPosMs = (currentPosMs + 500L).coerceAtMost(durationMs)
+                    }
+                } else {
+                    currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                }
             }
             delay(500)
         }
@@ -602,6 +657,15 @@ fun VideoPlayerScreen(
             .onSizeChanged { containerSize = it }
             .onPreviewKeyEvent { event ->
                 if (event.type == KeyEventType.KeyDown) {
+                    if (showControls && (
+                            event.key == Key.DirectionLeft ||
+                                event.key == Key.DirectionRight ||
+                                event.key == Key.DirectionUp ||
+                                event.key == Key.DirectionDown
+                            )
+                    ) {
+                        userMovedControlsFocus = true
+                    }
                     // Back / Escape ALWAYS hides controls first (even when paused or on live cams)
                     if (event.key == Key.Back || event.key == Key.Escape) {
                         return@onPreviewKeyEvent when {
@@ -834,10 +898,14 @@ fun VideoPlayerScreen(
                                     if (!currentIsMuteLocked) {
                                         val delta = -dragAmount.y / verticalRange
                                         volumeLevel = (volumeLevel + delta).coerceIn(0f, 1f)
-                                        val targetVol = kotlin.math.round(volumeLevel * maxVolume).toInt().coerceIn(0, maxVolume)
-                                        if (targetVol != lastAppliedVol) {
-                                            lastAppliedVol = targetVol
-                                            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                        if (currentIsControllingKoraTv) {
+                                            KoraLanCast.sendVolumeAsync(volumeLevel)
+                                        } else {
+                                            val targetVol = kotlin.math.round(volumeLevel * maxVolume).toInt().coerceIn(0, maxVolume)
+                                            if (targetVol != lastAppliedVol) {
+                                                lastAppliedVol = targetVol
+                                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                            }
                                         }
                                     }
                                 }
@@ -1219,7 +1287,11 @@ fun VideoPlayerScreen(
                         Spacer(Modifier.width(8.dp))
                         LiquidGlassCircleButton(
                             onClick = {
+                                val nextMuted = !isMuteLocked
                                 onToggleMuteLocked()
+                                if (currentIsControllingKoraTv) {
+                                    KoraLanCast.sendMuteStateAsync(nextMuted)
+                                }
                                 controlsTouchTick++
                             },
                             size = 32.dp
@@ -1539,35 +1611,62 @@ fun VideoPlayerScreen(
                 }
 
                 Box(modifier = Modifier.fillMaxWidth()) {
-                    LiquidGlassPill(
-                        onClick = {
-                            showQualityDialog = !showQualityDialog
-                            controlsTouchTick++
-                        },
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .focusRequester(gearBtnFocus)
-                            .focusProperties {
-                                if (hasSeekBar) up = seekBarFocus
-                                right = if (!item.isLive || hasPrevLive) rewindBtnFocus else playBtnFocus
-                            }
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterStart),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        LiquidGlassPill(
+                            onClick = {
+                                showQualityDialog = !showQualityDialog
+                                controlsTouchTick++
+                            },
+                            modifier = Modifier
+                                .focusRequester(gearBtnFocus)
+                                .focusProperties {
+                                    if (hasSeekBar) up = seekBarFocus
+                                    right = muteBtnFocus
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Settings,
+                                    contentDescription = "Качество",
+                                    tint = if (showQualityDialog) AccentCrimson else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = displayedQuality,
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        LiquidGlassCircleButton(
+                            onClick = {
+                                onToggleMuteLocked()
+                                controlsTouchTick++
+                            },
+                            size = 40.dp,
+                            modifier = Modifier
+                                .focusRequester(muteBtnFocus)
+                                .focusProperties {
+                                    if (hasSeekBar) up = seekBarFocus
+                                    left = gearBtnFocus
+                                    right = if (!item.isLive || hasPrevLive) rewindBtnFocus else playBtnFocus
+                                }
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Settings,
-                                contentDescription = "Качество",
-                                tint = if (showQualityDialog) AccentCrimson else Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = displayedQuality,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold
+                                imageVector = if (isMuteLocked) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
+                                contentDescription = if (isMuteLocked) tr("Включить звук", "Unmute") else tr("Без звука", "Mute"),
+                                tint = if (isMuteLocked) AccentCrimson else Color.White,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
@@ -1585,7 +1684,7 @@ fun VideoPlayerScreen(
                                     .focusRequester(rewindBtnFocus)
                                     .focusProperties {
                                         if (hasSeekBar) up = seekBarFocus
-                                        left = gearBtnFocus
+                                        left = muteBtnFocus
                                         right = playBtnFocus
                                     }
                             ) {
@@ -1598,7 +1697,7 @@ fun VideoPlayerScreen(
                                 modifier = Modifier
                                     .focusRequester(rewindBtnFocus)
                                     .focusProperties {
-                                        left = gearBtnFocus
+                                        left = muteBtnFocus
                                         right = playBtnFocus
                                     }
                             ) {
@@ -1614,7 +1713,7 @@ fun VideoPlayerScreen(
                                 .focusRequester(playBtnFocus)
                                 .focusProperties {
                                     if (hasSeekBar) up = seekBarFocus
-                                    left = if (!item.isLive || hasPrevLive) rewindBtnFocus else gearBtnFocus
+                                    left = if (!item.isLive || hasPrevLive) rewindBtnFocus else muteBtnFocus
                                     right = if (!item.isLive || hasNextLive) forwardBtnFocus
                                     else if (canDownload) downloadBtnFocus else starBtnFocus
                                 }
@@ -1982,7 +2081,8 @@ fun VideoPlayerScreen(
                                                     device = device,
                                                     item = item,
                                                     streams = validStreams,
-                                                    positionMs = posNow
+                                                    positionMs = posNow,
+                                                    muted = isMuteLocked
                                                 )
                                                 sendingToKey = null
                                                 if (ok) {

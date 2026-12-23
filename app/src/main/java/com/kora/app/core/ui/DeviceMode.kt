@@ -91,7 +91,6 @@ fun rememberAdaptiveColumns(
     return remember(isTv, widthDp, phonePreferredColumns, tvColumns) {
         when {
             isTv -> tvColumns
-            widthDp >= 900 -> 4
             widthDp >= 600 -> 3
             else -> phonePreferredColumns.coerceIn(2, 3)
         }

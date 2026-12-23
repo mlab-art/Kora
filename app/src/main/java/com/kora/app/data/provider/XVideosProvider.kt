@@ -157,8 +157,9 @@ class XVideosProvider(
             val title = block.selectFirst("p.title a")?.attr("title")?.ifBlank { null }
                 ?: block.selectFirst("p.title a")?.text().orEmpty().trim()
             val img = block.selectFirst("img")
-            val thumb = img?.attr("data-src")?.ifBlank { null }
+            val rawThumb = img?.attr("data-src")?.ifBlank { null }
                 ?: img?.attr("src").orEmpty()
+            val thumb = rawThumb.replace("THUMBNUM", "1")
             val duration = block.selectFirst("span.duration")?.text()?.trim()
             val quality = block.selectFirst("span.video-hd-mark")?.text()?.trim()
 

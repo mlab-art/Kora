@@ -11,6 +11,8 @@ import com.kora.app.domain.model.MediaSource
 import com.kora.app.domain.model.SortOrder
 import com.kora.app.domain.model.StreamOption
 import com.kora.app.domain.provider.MediaProvider
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.jsoup.Jsoup
 import java.net.URLEncoder
 
@@ -65,32 +67,45 @@ class XHamsterProvider(
             .distinctBy { it.title.lowercase() }
     }
 
-    override suspend fun getItems(
+    private fun buildItemsUrl(
         category: MediaCategory?,
         sort: SortOrder,
         orientation: ContentOrientation,
-        page: Int
-    ): List<MediaItem> {
+        rawPage: Int
+    ): String {
         val prefix = when (orientation) {
             ContentOrientation.STRAIGHT -> source.baseUrl
             ContentOrientation.GAY -> "${source.baseUrl}/gay"
             ContentOrientation.TRANS -> "${source.baseUrl}/shemale"
         }
-
-        val url = when {
+        return when {
             category != null -> {
                 val base = category.url.trimEnd('/')
                 when (sort) {
-                    SortOrder.NEWEST -> if (page <= 1) "$base/newest" else "$base/newest/$page"
-                    SortOrder.TOP_RATED -> if (page <= 1) "$base/best" else "$base/best/$page"
-                    SortOrder.DEFAULT, SortOrder.POPULAR -> if (page <= 1) base else "$base/$page"
+                    SortOrder.NEWEST -> if (rawPage <= 1) "$base/newest" else "$base/newest/$rawPage"
+                    SortOrder.TOP_RATED -> if (rawPage <= 1) "$base/best" else "$base/best/$rawPage"
+                    SortOrder.DEFAULT, SortOrder.POPULAR -> if (rawPage <= 1) base else "$base/$rawPage"
                 }
             }
-            sort == SortOrder.NEWEST -> if (page <= 1) "$prefix/newest" else "$prefix/newest/$page"
-            sort == SortOrder.TOP_RATED -> if (page <= 1) "$prefix/best" else "$prefix/best/$page"
-            else -> if (page <= 1) prefix else "$prefix/$page"
+            sort == SortOrder.NEWEST -> if (rawPage <= 1) "$prefix/newest" else "$prefix/newest/$rawPage"
+            sort == SortOrder.TOP_RATED -> if (rawPage <= 1) "$prefix/best" else "$prefix/best/$rawPage"
+            else -> if (rawPage <= 1) prefix else "$prefix/$rawPage"
         }
-        return parseVideos(HttpClient.fetchString(url, desktopHeaders))
+    }
+
+    override suspend fun getItems(
+        category: MediaCategory?,
+        sort: SortOrder,
+        orientation: ContentOrientation,
+        page: Int
+    ): List<MediaItem> = coroutineScope {
+        // xHamster pages mix in shorts/moments so a single page yields few videos after 5+ min filtering;
+        // fetch 2 raw pages in parallel per logical page for a rich feed without extra latency.
+        val p1 = (page - 1) * 2 + 1
+        val p2 = p1 + 1
+        val d1 = async { runCatching { parseVideos(HttpClient.fetchString(buildItemsUrl(category, sort, orientation, p1), desktopHeaders)) }.getOrDefault(emptyList()) }
+        val d2 = async { runCatching { parseVideos(HttpClient.fetchString(buildItemsUrl(category, sort, orientation, p2), desktopHeaders)) }.getOrDefault(emptyList()) }
+        (d1.await() + d2.await()).distinctBy { it.pageUrl }
     }
 
     override suspend fun search(
@@ -170,13 +185,14 @@ class XHamsterProvider(
         val doc = Jsoup.parse(html, source.baseUrl)
         val items = mutableListOf<MediaItem>()
 
-        doc.select("div.thumb-list__item, div.video-thumb").forEach { block ->
+        doc.select("div[data-video-id], div.thumb-list__item, div.video-thumb").forEach { block ->
             val link = block.selectFirst("a.video-thumb__image-container, a[href*='/videos/']") ?: return@forEach
             val pageUrl = link.absUrl("href")
             if (!pageUrl.contains("/videos/")) return@forEach
 
             val title = block.selectFirst("a.video-thumb-info__name")?.text()?.trim()
                 ?.ifBlank { null }
+                ?: block.selectFirst("a[data-role='thumb-link'][title]")?.attr("title")?.trim()?.ifBlank { null }
                 ?: block.selectFirst("img")?.attr("alt")?.trim().orEmpty()
 
             val img = block.selectFirst("img.thumb-image-container__image, img")
@@ -184,6 +200,7 @@ class XHamsterProvider(
                 img?.attr("data-src"),
                 img?.attr("data-thumb"),
                 img?.attr("data-original"),
+                img?.attr("srcset")?.substringBefore(" "),
                 block.selectFirst("source[type='image/jpeg']")?.attr("srcset")?.substringBefore(" "),
                 block.selectFirst("source[type='image/webp']")?.attr("srcset")?.substringBefore(" "),
                 img?.attr("src")
@@ -207,8 +224,11 @@ class XHamsterProvider(
 
             if (title.isBlank() || thumb.isBlank()) return@forEach
 
-            val preview = block.selectFirst("a[data-previewvideo]")?.attr("data-previewvideo")
+            // Prefer H.264 MP4 fallback over AV1 preview (data-previewvideo is now .av1.mp4 which fails/stalls in ExoPlayer thumbnailer)
+            val preview = block.selectFirst("a[data-previewvideo-fallback]")?.attr("data-previewvideo-fallback")
                 ?.takeIf { it.startsWith("http") }
+                ?: block.selectFirst("a[data-previewvideo]")?.attr("data-previewvideo")
+                    ?.takeIf { it.startsWith("http") }
             val duration = block.selectFirst("div.thumb-image-container__duration, span[data-role='video-duration']")?.text()?.trim()
             val quality = if (block.selectFirst(".uhd-icon, [class*='4k']") != null) "4K" else "HD"
 
