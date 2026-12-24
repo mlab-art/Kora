@@ -96,13 +96,13 @@ object BuiltInSources {
             secondaryHex = 0xFF251112
         ),
         MediaSource(
-            id = "youporn",
-            name = "YouPorn",
-            shortBadge = "YP",
-            baseUrl = "https://www.youporn.com",
+            id = "pornone",
+            name = "PornOne",
+            shortBadge = "P1",
+            baseUrl = "https://pornone.com",
             type = SourceType.VIDEO,
-            accentHex = 0xFFEF4B7F,
-            secondaryHex = 0xFF251019
+            accentHex = 0xFFE53935,
+            secondaryHex = 0xFF261012
         ),
         MediaSource(
             id = "tnaflix",

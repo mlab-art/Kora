@@ -17,7 +17,7 @@ object ProviderRegistry {
             "crocotube" -> CrocoTubeProvider(context, source)
             "beeg" -> BeegProvider(context, source)
             "porntrex" -> PorntrexProvider(context, source)
-            "youporn" -> YouPornProvider(context, source)
+            "pornone" -> PornOneProvider(context, source)
             "tnaflix" -> TnaFlixProvider(context, source)
             "spankbang" -> SpankBangProvider(context, source)
             "chaturbate" -> ChaturbateProvider(context, source)
