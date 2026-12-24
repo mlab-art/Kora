@@ -66,19 +66,22 @@ class PornOneProvider(
         page: Int
     ): List<MediaItem> {
         val safePage = page.coerceAtLeast(1)
+        // Prevent PornOne's `pref` cookie from leaking Gay/Shemale orientation into Straight feed
+        HttpClient.clearCookiesForHost("pornone")
         if (category != null && orientation != ContentOrientation.STRAIGHT) {
             return search(category.title, orientation, safePage)
+        }
+
+        val sortSeg = when (sort) {
+            SortOrder.NEWEST -> "newest"
+            SortOrder.POPULAR -> "views"
+            SortOrder.TOP_RATED -> "rating"
+            SortOrder.DEFAULT -> ""
         }
 
         val url = when {
             category != null -> {
                 val base = category.url.trimEnd('/')
-                val sortSeg = when (sort) {
-                    SortOrder.NEWEST -> "newest"
-                    SortOrder.POPULAR -> "views"
-                    SortOrder.TOP_RATED -> "rating"
-                    SortOrder.DEFAULT -> ""
-                }
                 when {
                     sortSeg.isNotEmpty() && safePage > 1 -> "$base/$sortSeg/$safePage/"
                     sortSeg.isNotEmpty() -> "$base/$sortSeg/"
@@ -87,10 +90,22 @@ class PornOneProvider(
                 }
             }
             orientation == ContentOrientation.GAY -> {
-                if (safePage <= 1) "${source.baseUrl}/gay/" else "${source.baseUrl}/gay/$safePage/"
+                val base = "${source.baseUrl}/gay"
+                when {
+                    sortSeg.isNotEmpty() && safePage > 1 -> "$base/$sortSeg/$safePage/"
+                    sortSeg.isNotEmpty() -> "$base/$sortSeg/"
+                    safePage > 1 -> "$base/$safePage/"
+                    else -> "$base/"
+                }
             }
             orientation == ContentOrientation.TRANS -> {
-                if (safePage <= 1) "${source.baseUrl}/shemale/" else "${source.baseUrl}/shemale/$safePage/"
+                val base = "${source.baseUrl}/shemale"
+                when {
+                    sortSeg.isNotEmpty() && safePage > 1 -> "$base/$sortSeg/$safePage/"
+                    sortSeg.isNotEmpty() -> "$base/$sortSeg/"
+                    safePage > 1 -> "$base/$safePage/"
+                    else -> "$base/"
+                }
             }
             sort == SortOrder.NEWEST -> {
                 if (safePage <= 1) "${source.baseUrl}/newest/" else "${source.baseUrl}/newest/$safePage/"
@@ -115,6 +130,7 @@ class PornOneProvider(
         orientation: ContentOrientation,
         page: Int
     ): List<MediaItem> {
+        HttpClient.clearCookiesForHost("pornone")
         val safePage = page.coerceAtLeast(1)
         val raw = query.trim()
         val oriented = when (orientation) {

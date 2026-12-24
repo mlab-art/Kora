@@ -60,12 +60,12 @@ object BuiltInSources {
             secondaryHex = 0xFF240B0C
         ),
         MediaSource(
-            id = "hqporner",
-            name = "HQPorner",
-            shortBadge = "HQ",
-            baseUrl = "https://hqporner.com",
+            id = "xgroovy",
+            name = "XGroovy",
+            shortBadge = "XG",
+            baseUrl = "https://xgroovy.com",
             type = SourceType.VIDEO,
-            accentHex = 0xFFFF6E8A,
+            accentHex = 0xFFFF5A79,
             secondaryHex = 0xFF26121A
         ),
         MediaSource(

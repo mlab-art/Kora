@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.kora.app.core.i18n.AppLanguage
 import com.kora.app.core.ui.InterfaceMode
@@ -37,6 +38,9 @@ data class AppSettings(
     val minDurationMinutes: Int = 5,
     val rememberMuteState: Boolean = true,
     val muteLocked: Boolean = false,
+    val lanCastReceiverEnabled: Boolean = true,
+    val lanCastRequireApproval: Boolean = true,
+    val trustedCastSenders: Set<String> = emptySet(),
     val sortOrderBySource: Map<String, SortOrder> = emptyMap(),
     val phoneGridColumns: Int = 2,
     val interfaceMode: InterfaceMode = InterfaceMode.AUTO,
@@ -73,6 +77,9 @@ class SettingsRepository(private val context: Context) {
         val MIN_DURATION_MINUTES = intPreferencesKey("min_duration_minutes")
         val REMEMBER_MUTE_STATE = booleanPreferencesKey("remember_mute_state")
         val MUTE_LOCKED = booleanPreferencesKey("mute_locked")
+        val LAN_CAST_RECEIVER_ENABLED = booleanPreferencesKey("lan_cast_receiver_enabled")
+        val LAN_CAST_REQUIRE_APPROVAL = booleanPreferencesKey("lan_cast_require_approval")
+        val TRUSTED_CAST_SENDERS = stringSetPreferencesKey("trusted_cast_senders")
         val SORT_ORDER_BY_SOURCE = stringPreferencesKey("sort_order_by_source_json")
         val PHONE_GRID_COLUMNS = intPreferencesKey("phone_grid_columns")
         val INTERFACE_MODE = stringPreferencesKey("interface_mode")
@@ -96,6 +103,9 @@ class SettingsRepository(private val context: Context) {
             minDurationMinutes = prefs[Keys.MIN_DURATION_MINUTES] ?: 5,
             rememberMuteState = prefs[Keys.REMEMBER_MUTE_STATE] ?: true,
             muteLocked = if (prefs[Keys.REMEMBER_MUTE_STATE] ?: true) (prefs[Keys.MUTE_LOCKED] ?: false) else false,
+            lanCastReceiverEnabled = prefs[Keys.LAN_CAST_RECEIVER_ENABLED] ?: true,
+            lanCastRequireApproval = prefs[Keys.LAN_CAST_REQUIRE_APPROVAL] ?: true,
+            trustedCastSenders = prefs[Keys.TRUSTED_CAST_SENDERS] ?: emptySet(),
             sortOrderBySource = deserializeSortOrders(prefs[Keys.SORT_ORDER_BY_SOURCE].orEmpty()),
             phoneGridColumns = (prefs[Keys.PHONE_GRID_COLUMNS] ?: 2).coerceIn(2, 3),
             interfaceMode = runCatching {
@@ -173,6 +183,27 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setMuteLocked(muted: Boolean) {
         context.koraDataStore.edit { it[Keys.MUTE_LOCKED] = muted }
+    }
+
+    suspend fun setLanCastReceiverEnabled(enabled: Boolean) {
+        context.koraDataStore.edit { it[Keys.LAN_CAST_RECEIVER_ENABLED] = enabled }
+    }
+
+    suspend fun setLanCastRequireApproval(require: Boolean) {
+        context.koraDataStore.edit { it[Keys.LAN_CAST_REQUIRE_APPROVAL] = require }
+    }
+
+    suspend fun addTrustedCastSender(senderIp: String) {
+        val clean = senderIp.trim()
+        if (clean.isBlank()) return
+        context.koraDataStore.edit { prefs ->
+            val current = prefs[Keys.TRUSTED_CAST_SENDERS] ?: emptySet()
+            prefs[Keys.TRUSTED_CAST_SENDERS] = current + clean
+        }
+    }
+
+    suspend fun clearTrustedCastSenders() {
+        context.koraDataStore.edit { it[Keys.TRUSTED_CAST_SENDERS] = emptySet() }
     }
 
     suspend fun setSortOrderForSource(sourceId: String, sort: SortOrder) {

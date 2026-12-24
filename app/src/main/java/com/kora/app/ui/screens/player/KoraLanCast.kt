@@ -45,7 +45,9 @@ data class KoraCastPayload(
     val item: MediaItem,
     val streams: List<StreamOption>,
     val positionMs: Long = 0L,
-    val muted: Boolean = false
+    val muted: Boolean = false,
+    val senderName: String = "",
+    val senderIp: String = ""
 )
 
 sealed interface KoraRemoteCommand {
@@ -159,6 +161,7 @@ object KoraLanCast {
 
     fun startReceiver(
         deviceName: String = Build.MODEL.ifBlank { "Kora TV" },
+        isSenderAuthorized: (String) -> Boolean = { true },
         onReceivePlay: (KoraCastPayload) -> Unit
     ) {
         stopReceiver()
@@ -199,7 +202,7 @@ object KoraLanCast {
                     while (isActive && !ss.isClosed) {
                         val client = ss.accept()
                         launch(Dispatchers.IO) {
-                            handleClient(client, deviceName, onReceivePlay)
+                            handleClient(client, deviceName, isSenderAuthorized, onReceivePlay)
                         }
                     }
                 }.onFailure {
@@ -221,11 +224,13 @@ object KoraLanCast {
     private suspend fun handleClient(
         client: Socket,
         deviceName: String,
+        isSenderAuthorized: (String) -> Boolean,
         onReceivePlay: (KoraCastPayload) -> Unit
     ) {
         runCatching {
             client.soTimeout = 5000
             client.use { sock ->
+                val remoteIp = sock.inetAddress?.hostAddress.orEmpty()
                 val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
                 val line = reader.readLine().orEmpty()
                 if (line.isBlank()) return@use
@@ -239,33 +244,45 @@ object KoraLanCast {
                         writer.flush()
                     }
                     "seek" -> {
+                        if (!isSenderAuthorized(remoteIp)) {
+                            writer.write("DENIED\n"); writer.flush(); return@use
+                        }
                         val pos = root.optLong("positionMs", 0L).coerceAtLeast(0L)
                         writer.write("OK\n")
                         writer.flush()
                         _remoteCommands.tryEmit(KoraRemoteCommand.Seek(pos))
                     }
                     "playback" -> {
+                        if (!isSenderAuthorized(remoteIp)) {
+                            writer.write("DENIED\n"); writer.flush(); return@use
+                        }
                         val playing = root.optBoolean("playing", true)
                         writer.write("OK\n")
                         writer.flush()
                         _remoteCommands.tryEmit(KoraRemoteCommand.SetPlaying(playing))
                     }
                     "mute" -> {
+                        if (!isSenderAuthorized(remoteIp)) {
+                            writer.write("DENIED\n"); writer.flush(); return@use
+                        }
                         val muted = root.optBoolean("muted", false)
                         writer.write("OK\n")
                         writer.flush()
                         _remoteCommands.tryEmit(KoraRemoteCommand.SetMuted(muted))
                     }
                     "volume" -> {
+                        if (!isSenderAuthorized(remoteIp)) {
+                            writer.write("DENIED\n"); writer.flush(); return@use
+                        }
                         val vol = root.optDouble("volume", 1.0).toFloat().coerceIn(0f, 1f)
                         writer.write("OK\n")
                         writer.flush()
                         _remoteCommands.tryEmit(KoraRemoteCommand.SetVolume(vol))
                     }
                     else -> {
-                        val payload = decodePayload(root)
+                        val payload = decodePayload(root)?.copy(senderIp = remoteIp)
                         if (payload != null && payload.streams.isNotEmpty()) {
-                            Log.d("KoraCast", "TV received play '${payload.item.title}' (${payload.streams.size} streams, pos=${payload.positionMs})")
+                            Log.d("KoraCast", "TV received play '${payload.item.title}' from ${payload.senderName} ($remoteIp)")
                             writer.write("OK\n")
                             writer.flush()
                             withContext(Dispatchers.Main) {
@@ -529,6 +546,7 @@ object KoraLanCast {
             put("streams", streamsArr)
             put("positionMs", payload.positionMs)
             put("muted", payload.muted)
+            put("senderName", payload.senderName.ifBlank { Build.MODEL.ifBlank { "Kora Phone" } })
         }.toString()
     }
 
@@ -573,7 +591,8 @@ object KoraLanCast {
                 item = item,
                 streams = streams,
                 positionMs = root.optLong("positionMs", 0L),
-                muted = root.optBoolean("muted", false)
+                muted = root.optBoolean("muted", false),
+                senderName = root.optString("senderName", "").ifBlank { "Kora Phone" }
             )
         }.getOrNull()
     }

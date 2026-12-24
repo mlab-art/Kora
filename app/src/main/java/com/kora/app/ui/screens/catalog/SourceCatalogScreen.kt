@@ -152,6 +152,7 @@ import com.kora.app.domain.model.SortOrder
 import com.kora.app.domain.model.SourceType
 import com.kora.app.domain.model.StreamOption
 import com.kora.app.ui.navigation.KoraDestination
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -291,28 +292,40 @@ fun SourceCatalogScreen(
         }
     }
 
+    var loadJob by remember(source.id) { mutableStateOf<Job?>(null) }
+    var loadGeneration by remember(source.id) { mutableIntStateOf(0) }
+
     fun loadPage(page: Int, append: Boolean) {
-        scope.launch {
+        if (!append) {
+            loadJob?.cancel()
+        }
+        val gen = if (!append) ++loadGeneration else loadGeneration
+        val targetOrientation = selectedOrientation
+        val targetCategory = selectedCategory
+        val targetSort = selectedSort
+        val query = activeSearch
+
+        loadJob = scope.launch {
             if (append) isLoadingMore = true else isLoading = true
             errorMessage = null
             runCatching {
-                val query = activeSearch
                 var pageToFetch = page
                 val collected = mutableListOf<MediaItem>()
                 val maxExtraPages = if (!isLiveCamSource && minDurationMinutes > 0) 2 else 0
 
                 for (attempt in 0..maxExtraPages) {
                     val raw = if (!query.isNullOrBlank()) {
-                        provider.search(query, selectedOrientation, pageToFetch)
+                        provider.search(query, targetOrientation, pageToFetch)
                     } else {
-                        provider.getItems(selectedCategory, selectedSort, selectedOrientation, pageToFetch)
+                        provider.getItems(targetCategory, targetSort, targetOrientation, pageToFetch)
                     }
                     collected.addAll(filterByDuration(raw))
-                    if (collected.size >= 8 || raw.isEmpty()) break
+                    if (collected.size >= 18 || raw.isEmpty()) break
                     pageToFetch++
                 }
                 pageToFetch to collected.toList()
             }.onSuccess { (lastFetchedPage, fetched) ->
+                if (gen != loadGeneration) return@launch
                 items = if (append) {
                     (items + fetched).distinctBy { it.id }
                 } else {
@@ -320,10 +333,14 @@ fun SourceCatalogScreen(
                 }
                 currentPage = lastFetchedPage
             }.onFailure { err ->
+                if (err is kotlinx.coroutines.CancellationException) throw err
+                if (gen != loadGeneration) return@launch
                 errorMessage = err.message ?: "Ошибка загрузки данных"
             }
-            isLoading = false
-            isLoadingMore = false
+            if (gen == loadGeneration) {
+                isLoading = false
+                isLoadingMore = false
+            }
         }
     }
 
@@ -338,10 +355,16 @@ fun SourceCatalogScreen(
                         .distinctBy { it.title.lowercase() }
                 }
         }
-        loadPage(1, append = false)
     }
 
-    LaunchedEffect(selectedCategory, selectedSort, selectedOrientation, activeSearch, minDurationMinutes) {
+    LaunchedEffect(source.id, selectedOrientation) {
+        val host = runCatching { java.net.URI(source.baseUrl).host.orEmpty().removePrefix("www.") }.getOrDefault("")
+        if (host.isNotBlank()) {
+            HttpClient.clearCookiesForHost(host)
+        }
+    }
+
+    LaunchedEffect(source.id, selectedCategory, selectedSort, selectedOrientation, activeSearch, minDurationMinutes) {
         loadPage(1, append = false)
     }
 

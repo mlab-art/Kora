@@ -88,6 +88,7 @@ import java.util.Locale
 fun SettingsScreen(
     settings: AppSettings,
     biometricAvailable: Boolean,
+    isAndroidTv: Boolean = false,
     onSetPin: (String) -> Unit,
     onToggleLock: (Boolean) -> Unit,
     onToggleBiometric: (Boolean) -> Unit,
@@ -99,6 +100,9 @@ fun SettingsScreen(
     onToggleAlwaysBestQuality: (Boolean) -> Unit,
     onToggleRememberMute: (Boolean) -> Unit,
     onSelectMinDuration: (Int) -> Unit,
+    onToggleLanCastReceiver: (Boolean) -> Unit = {},
+    onToggleLanCastRequireApproval: (Boolean) -> Unit = {},
+    onClearTrustedCastSenders: () -> Unit = {},
     onSuppressNextAutoLock: () -> Unit = {},
     onLockNow: () -> Unit
 ) {
@@ -266,6 +270,40 @@ fun SettingsScreen(
                 checked = settings.secureScreen,
                 onCheckedChange = onToggleSecureScreen
             )
+        }
+
+        if (isAndroidTv) {
+            item {
+                SettingToggleItem(
+                    title = tr("Приём трансляций (Kora TV)", "Receive Cast (Kora TV)"),
+                    subtitle = tr("Принимать видео по Wi-Fi с телефона Kora", "Accept Wi-Fi cast streams from Kora Phone"),
+                    checked = settings.lanCastReceiverEnabled,
+                    onCheckedChange = onToggleLanCastReceiver
+                )
+            }
+            if (settings.lanCastReceiverEnabled) {
+                item {
+                    SettingToggleItem(
+                        title = tr("Подтверждать новые устройства", "Confirm New Cast Devices"),
+                        subtitle = tr("Спрашивать разрешение при первом подключении по Wi-Fi", "Ask permission on first Wi-Fi connection"),
+                        checked = settings.lanCastRequireApproval,
+                        onCheckedChange = onToggleLanCastRequireApproval
+                    )
+                }
+                if (settings.trustedCastSenders.isNotEmpty()) {
+                    item {
+                        SettingActionItem(
+                            title = tr("Сбросить доверенные устройства", "Reset Trusted Cast Devices"),
+                            subtitle = tr(
+                                "Разрешено устройств: ${settings.trustedCastSenders.size}",
+                                "Trusted devices: ${settings.trustedCastSenders.size}"
+                            ),
+                            icon = Icons.Rounded.DeleteSweep,
+                            onClick = onClearTrustedCastSenders
+                        )
+                    }
+                }
+            }
         }
 
         item {

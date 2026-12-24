@@ -19,12 +19,30 @@ object HttpClient {
 
     private val cookieStore = ConcurrentHashMap<String, MutableList<Cookie>>()
 
+    // Server-side orientation/preference cookies that make sites stick to Gay/Trans even after returning to Straight
+    private val ignoredPreferenceCookies = setOf(
+        "x_content_preference_index",
+        "pref",
+        "orientation",
+        "video_orientation",
+        "content_preference"
+    )
+
+    fun clearCookiesForHost(hostPart: String) {
+        val needle = hostPart.lowercase().trim()
+        if (needle.isBlank()) return
+        cookieStore.keys.filter { it.lowercase().contains(needle) }.forEach { key ->
+            cookieStore.remove(key)
+        }
+    }
+
     private val cookieJar = object : CookieJar {
         override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
             val host = url.host
             val existing = cookieStore.getOrPut(host) { mutableListOf() }
             synchronized(existing) {
                 cookies.forEach { newCookie ->
+                    if (newCookie.name.lowercase() in ignoredPreferenceCookies) return@forEach
                     existing.removeAll { it.name == newCookie.name }
                     existing.add(newCookie)
                 }

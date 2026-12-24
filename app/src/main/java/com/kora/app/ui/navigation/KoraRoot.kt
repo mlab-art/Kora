@@ -78,6 +78,7 @@ import com.kora.app.core.ui.KoraBrandBadge
 import com.kora.app.core.ui.LocalInterfaceMode
 import com.kora.app.core.ui.SourceFaviconPreloader
 import com.kora.app.core.ui.TvFocusableCard
+import com.kora.app.core.ui.rememberIsAndroidTv
 import com.kora.app.core.ui.rememberIsTvOrWide
 import android.os.Build
 import android.widget.Toast
@@ -151,11 +152,14 @@ private fun KoraRootContent(
     onSuppressNextAutoLock: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val isAndroidTv = rememberIsAndroidTv()
     val isTvOrWide = rememberIsTvOrWide()
     var currentDestination by remember { mutableStateOf(KoraDestination.SOURCES) }
     var activeSource by remember { mutableStateOf<MediaSource?>(null) }
     var lastOpenedSourceId by remember { mutableStateOf<String?>(null) }
     var activePlayback by remember { mutableStateOf<ActivePlayback?>(null) }
+    var pendingCastPayload by remember { mutableStateOf<com.kora.app.ui.screens.player.KoraCastPayload?>(null) }
+    var sessionApprovedCastIp by remember { mutableStateOf<String?>(null) }
     var isSwitchingLive by remember { mutableStateOf(false) }
     var sessionMuted by remember { mutableStateOf(false) }
     val isMuteLocked = if (settings.rememberMuteState) settings.muteLocked else sessionMuted
@@ -175,28 +179,79 @@ private fun KoraRootContent(
         }
     }
 
-    // Initialize KoraLanCast persistence + Wi-Fi LAN socket routing on all devices,
-    // and listen for incoming Kora Phone -> Kora TV LAN Cast streams when running on Android TV.
-    DisposableEffect(isTvOrWide) {
+    // Initialize KoraLanCast persistence + Wi-Fi LAN socket routing on all devices.
+    // SECURITY: Only open the LAN Cast receiver socket on actual Android TV (or explicit TV mode)
+    // AND when enabled in Settings — never on a rotated phone or tablet in AUTO mode.
+    val latestSettings by androidx.compose.runtime.rememberUpdatedState(settings)
+    val latestSessionApprovedIp by androidx.compose.runtime.rememberUpdatedState(sessionApprovedCastIp)
+    val lanCastReceiverActive = isAndroidTv && settings.lanCastReceiverEnabled
+
+    fun startIncomingCastPlayback(payload: com.kora.app.ui.screens.player.KoraCastPayload) {
+        updateMute(payload.muted)
+        activePlayback = ActivePlayback(
+            item = payload.item,
+            streams = payload.streams,
+            initialPositionMs = payload.positionMs,
+            castRevision = System.currentTimeMillis()
+        )
+    }
+
+    DisposableEffect(lanCastReceiverActive) {
         KoraLanCast.init(context)
         DlnaCastManager.init(context)
         GoogleCastManager.init(context)
-        if (isTvOrWide) {
-            KoraLanCast.startReceiver(deviceName = Build.MODEL.ifBlank { "Kora TV" }) { payload ->
-                updateMute(payload.muted)
-                activePlayback = ActivePlayback(
-                    item = payload.item,
-                    streams = payload.streams,
-                    initialPositionMs = payload.positionMs,
-                    castRevision = System.currentTimeMillis()
-                )
+        if (lanCastReceiverActive) {
+            KoraLanCast.startReceiver(
+                deviceName = Build.MODEL.ifBlank { "Kora TV" },
+                isSenderAuthorized = { senderIp ->
+                    val s = latestSettings
+                    !s.lanCastRequireApproval ||
+                        (senderIp.isNotBlank() && (senderIp in s.trustedCastSenders || senderIp == latestSessionApprovedIp))
+                }
+            ) { payload ->
+                val s = latestSettings
+                val ip = payload.senderIp
+                val allowed = !s.lanCastRequireApproval ||
+                    (ip.isNotBlank() && (ip in s.trustedCastSenders || ip == latestSessionApprovedIp))
+                if (allowed) {
+                    startIncomingCastPlayback(payload)
+                } else {
+                    pendingCastPayload = payload
+                }
             }
         }
         onDispose {
-            if (isTvOrWide) {
+            if (lanCastReceiverActive) {
                 KoraLanCast.stopReceiver()
             }
         }
+    }
+
+    pendingCastPayload?.let { incoming ->
+        val currentLang = LocalAppLanguage.current
+        IncomingCastApprovalDialog(
+            senderName = incoming.senderName.ifBlank { "Kora Phone" },
+            senderIp = incoming.senderIp,
+            videoTitle = incoming.item.title,
+            lang = currentLang,
+            onAllowAndRemember = {
+                val ip = incoming.senderIp
+                sessionApprovedCastIp = ip
+                if (ip.isNotBlank()) {
+                    scope.launch { settingsRepository.addTrustedCastSender(ip) }
+                }
+                pendingCastPayload = null
+                startIncomingCastPlayback(incoming)
+            },
+            onAllowOnce = {
+                sessionApprovedCastIp = incoming.senderIp
+                pendingCastPayload = null
+                startIncomingCastPlayback(incoming)
+            },
+            onDeny = {
+                pendingCastPayload = null
+            }
+        )
     }
 
     // Immediately focus "Источники" on TV startup so 1 press Right jumps straight to PornHub
@@ -618,6 +673,7 @@ private fun KoraRootContent(
                 KoraDestination.SETTINGS -> SettingsScreen(
                     settings = settings,
                     biometricAvailable = biometricAvailable,
+                    isAndroidTv = isAndroidTv,
                     onSetPin = { pin ->
                         scope.launch {
                             settingsRepository.setPin(pin)
@@ -660,6 +716,19 @@ private fun KoraRootContent(
                     },
                     onSelectMinDuration = { mins ->
                         scope.launch { settingsRepository.setMinDurationMinutes(mins) }
+                    },
+                    onToggleLanCastReceiver = { enabled ->
+                        scope.launch { settingsRepository.setLanCastReceiverEnabled(enabled) }
+                    },
+                    onToggleLanCastRequireApproval = { require ->
+                        scope.launch { settingsRepository.setLanCastRequireApproval(require) }
+                    },
+                    onClearTrustedCastSenders = {
+                        sessionApprovedCastIp = null
+                        scope.launch {
+                            settingsRepository.clearTrustedCastSenders()
+                            snackbarHostState.showSnackbar("Доверенные устройства сброшены")
+                        }
                     },
                     onSuppressNextAutoLock = onSuppressNextAutoLock,
                     onLockNow = onLockNow
@@ -780,6 +849,130 @@ private fun KoraRootContent(
             }
         ) { innerPadding ->
             content(Modifier.padding(innerPadding))
+        }
+    }
+}
+
+@Composable
+private fun IncomingCastApprovalDialog(
+    senderName: String,
+    senderIp: String,
+    videoTitle: String,
+    lang: com.kora.app.core.i18n.AppLanguage,
+    onAllowAndRemember: () -> Unit,
+    onAllowOnce: () -> Unit,
+    onDeny: () -> Unit
+) {
+    val allowFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(80)
+        runCatching { allowFocus.requestFocus() }
+    }
+    Dialog(onDismissRequest = onDeny) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = SurfaceDark,
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = trSync(lang, "Входящая трансляция", "Incoming Cast Request"),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = trSync(
+                        lang,
+                        "Устройство «$senderName» (${senderIp.ifBlank { "Wi-Fi" }}) хочет воспроизвести видео на этом экране:",
+                        "Device \"$senderName\" (${senderIp.ifBlank { "Wi-Fi" }}) wants to play a video on this screen:"
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                if (videoTitle.isNotBlank()) {
+                    Text(
+                        text = videoTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = TextPrimary,
+                        maxLines = 2
+                    )
+                }
+                Spacer(modifier = Modifier.height(4.dp))
+                TvFocusableCard(
+                    onClick = onAllowAndRemember,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(allowFocus),
+                    containerColor = AccentCrimson,
+                    focusedBorderColor = Color.White,
+                    cornerRadius = 12.dp
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 12.dp, horizontal = 14.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = trSync(lang, "Разрешить и запомнить", "Allow & Remember"),
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TvFocusableCard(
+                        onClick = onAllowOnce,
+                        modifier = Modifier.weight(1f),
+                        containerColor = SurfaceVariantDark,
+                        focusedBorderColor = AccentCrimson,
+                        cornerRadius = 12.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp, horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = trSync(lang, "Один раз", "Allow Once"),
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    TvFocusableCard(
+                        onClick = onDeny,
+                        modifier = Modifier.weight(1f),
+                        containerColor = SurfaceVariantDark,
+                        focusedBorderColor = AccentCrimson,
+                        cornerRadius = 12.dp
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 11.dp, horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = trSync(lang, "Отклонить", "Deny"),
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

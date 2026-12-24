@@ -80,7 +80,8 @@ class XHamsterProvider(
         }
         return when {
             category != null -> {
-                val base = category.url.trimEnd('/')
+                val slug = category.url.trimEnd('/').substringAfter("/categories/", "")
+                val base = if (slug.isNotBlank()) "$prefix/categories/$slug" else category.url.trimEnd('/')
                 when (sort) {
                     SortOrder.NEWEST -> if (rawPage <= 1) "$base/newest" else "$base/newest/$rawPage"
                     SortOrder.TOP_RATED -> if (rawPage <= 1) "$base/best" else "$base/best/$rawPage"
@@ -99,13 +100,21 @@ class XHamsterProvider(
         orientation: ContentOrientation,
         page: Int
     ): List<MediaItem> = coroutineScope {
+        // Prevent xHamster's x_content_preference_index cookie from overriding orientation
+        HttpClient.clearCookiesForHost("xhamster")
         // xHamster pages mix in shorts/moments so a single page yields few videos after 5+ min filtering;
-        // fetch 2 raw pages in parallel per logical page for a rich feed without extra latency.
-        val p1 = (page - 1) * 2 + 1
+        // fetch 3 raw pages in parallel per logical page for a rich feed without extra latency.
+        val p1 = (page - 1) * 3 + 1
         val p2 = p1 + 1
+        val p3 = p1 + 2
         val d1 = async { runCatching { parseVideos(HttpClient.fetchString(buildItemsUrl(category, sort, orientation, p1), desktopHeaders)) }.getOrDefault(emptyList()) }
         val d2 = async { runCatching { parseVideos(HttpClient.fetchString(buildItemsUrl(category, sort, orientation, p2), desktopHeaders)) }.getOrDefault(emptyList()) }
-        (d1.await() + d2.await()).distinctBy { it.pageUrl }
+        val d3 = async { runCatching { parseVideos(HttpClient.fetchString(buildItemsUrl(category, sort, orientation, p3), desktopHeaders)) }.getOrDefault(emptyList()) }
+        val combined = (d1.await() + d2.await() + d3.await()).distinctBy { it.pageUrl }
+        if (combined.isEmpty() && category != null && orientation != ContentOrientation.STRAIGHT) {
+            return@coroutineScope search(category.title, orientation, page)
+        }
+        combined
     }
 
     override suspend fun search(
@@ -113,6 +122,7 @@ class XHamsterProvider(
         orientation: ContentOrientation,
         page: Int
     ): List<MediaItem> {
+        HttpClient.clearCookiesForHost("xhamster")
         val encoded = URLEncoder.encode(query.trim(), "UTF-8")
         val url = when (orientation) {
             ContentOrientation.GAY -> "${source.baseUrl}/gay/search/$encoded?page=$page"

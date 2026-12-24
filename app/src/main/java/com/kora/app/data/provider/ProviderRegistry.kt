@@ -13,7 +13,7 @@ object ProviderRegistry {
             "xhamster" -> XHamsterProvider(context, source)
             "pornhub" -> PornHubProvider(context, source)
             "eporner" -> EpornerProvider(context, source)
-            "hqporner" -> HQPornerProvider(context, source)
+            "xgroovy" -> XGroovyProvider(context, source)
             "crocotube" -> CrocoTubeProvider(context, source)
             "beeg" -> BeegProvider(context, source)
             "porntrex" -> PorntrexProvider(context, source)
