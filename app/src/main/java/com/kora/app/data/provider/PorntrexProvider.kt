@@ -257,7 +257,7 @@ class PorntrexProvider(
         val doc = Jsoup.parse(html, source.baseUrl)
         val items = mutableListOf<MediaItem>()
 
-        val cards = doc.select("div.video-item, div.item.thumb, div.video-preview-screen")
+        val cards = doc.select("div.video-item, article.video-item, div.item, div.video-preview-screen")
         cards.forEach { card ->
             val link = card.selectFirst("a[href*='/video/']") ?: return@forEach
             val pageUrl = link.absUrl("href").substringBefore("#")

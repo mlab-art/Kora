@@ -206,7 +206,7 @@ class YouPornProvider(
         val doc = Jsoup.parse(html, source.baseUrl)
         val items = mutableListOf<MediaItem>()
 
-        doc.select("div.video-box[data-video-id], div.js_video-box[data-video-id]").forEach { block ->
+        doc.select(".video-box[data-video-id], article[data-video-id], div[data-video-id]").forEach { block ->
             val vidId = block.attr("data-video-id").trim()
             val link = block.selectFirst("a[href*='/watch/']") ?: return@forEach
             val pageUrl = link.absUrl("href").substringBefore("#")
