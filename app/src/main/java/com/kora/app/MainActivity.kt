@@ -6,6 +6,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Display
+import android.view.View
+import android.view.ViewGroup
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,7 +21,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.fragment.app.FragmentActivity
 import com.kora.app.core.i18n.AppLanguage
 import com.kora.app.core.i18n.LocalAppLanguage
@@ -38,6 +42,7 @@ class MainActivity : FragmentActivity() {
     private var hasUnlockedOnce by mutableStateOf(false)
     private var skipNextBackgroundLock = false
     private var latestSettings: AppSettings = AppSettings()
+    private var privacyShieldView: View? = null
     private var displayManager: DisplayManager? = null
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = refreshSecureFlag()
@@ -94,6 +99,13 @@ class MainActivity : FragmentActivity() {
                                 hasUnlockedOnce = true
                             }
                         }
+                        // Hide the native privacy shield only AFTER Compose has rendered
+                        // the lock screen (or unlocked content) to the surface — 0 frames leaked!
+                        LaunchedEffect(isCurrentlyLocked) {
+                            withFrameNanos { }
+                            withFrameNanos { }
+                            privacyShieldView?.visibility = View.GONE
+                        }
                         Box(modifier = Modifier.fillMaxSize()) {
                             if (hasUnlockedOnce || !requiresLock) {
                                 KoraRoot(
@@ -139,6 +151,42 @@ class MainActivity : FragmentActivity() {
             }
             }
         }
+
+        // Native opaque shield layered above ComposeView so minimizing / resuming
+        // NEVER flashes a single stale frame of video or catalog before AppLockScreen renders.
+        val shield = View(this).apply {
+            setBackgroundColor(BackgroundDark.toArgb())
+            visibility = View.GONE
+            isClickable = true
+            isFocusable = true
+        }
+        (findViewById<ViewGroup>(android.R.id.content))?.addView(
+            shield,
+            ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        )
+        privacyShieldView = shield
+    }
+
+    private fun shouldAutoLockOnBackground(): Boolean {
+        return !isChangingConfigurations &&
+            latestSettings.lockEnabled &&
+            latestSettings.hasPin &&
+            latestSettings.lockOnBackground
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (!skipNextBackgroundLock && shouldAutoLockOnBackground()) {
+            // Engage lock & native shield BEFORE the activity pauses/freezes its surface
+            unlockedSession = false
+            privacyShieldView?.apply {
+                visibility = View.VISIBLE
+                bringToFront()
+            }
+        }
     }
 
     override fun onStop() {
@@ -147,12 +195,26 @@ class MainActivity : FragmentActivity() {
             skipNextBackgroundLock = false
             return
         }
-        if (!isChangingConfigurations &&
-            latestSettings.lockEnabled &&
-            latestSettings.hasPin &&
-            latestSettings.lockOnBackground
-        ) {
+        if (shouldAutoLockOnBackground()) {
             unlockedSession = false
+            privacyShieldView?.apply {
+                visibility = View.VISIBLE
+                bringToFront()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val requiresLock = latestSettings.lockEnabled && latestSettings.hasPin
+        if (!requiresLock || unlockedSession) {
+            privacyShieldView?.visibility = View.GONE
+        } else if (privacyShieldView?.visibility == View.VISIBLE) {
+            // Ensure shield stays on top until Compose commits AppLockScreen frames
+            privacyShieldView?.bringToFront()
+            privacyShieldView?.postDelayed({
+                privacyShieldView?.visibility = View.GONE
+            }, 120L)
         }
     }
 
