@@ -64,6 +64,7 @@ private const val PIN_LENGTH = 4
 @Composable
 fun AppLockScreen(
     canUseBiometric: Boolean,
+    autoTriggerBiometric: Boolean = true,
     onVerifyPin: (String) -> Boolean,
     onUnlocked: () -> Unit,
     onRequestBiometric: () -> Unit
@@ -72,8 +73,8 @@ fun AppLockScreen(
     var enteredPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(canUseBiometric) {
-        if (canUseBiometric) {
+    LaunchedEffect(canUseBiometric, autoTriggerBiometric) {
+        if (canUseBiometric && autoTriggerBiometric) {
             onRequestBiometric()
         }
     }

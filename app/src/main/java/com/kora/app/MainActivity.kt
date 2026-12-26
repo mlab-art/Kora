@@ -40,6 +40,7 @@ class MainActivity : FragmentActivity() {
 
     private var unlockedSession by mutableStateOf(false)
     private var hasUnlockedOnce by mutableStateOf(false)
+    private var isActivityResumed by mutableStateOf(false)
     private var skipNextBackgroundLock = false
     private var latestSettings: AppSettings = AppSettings()
     private var privacyShieldView: View? = null
@@ -125,6 +126,7 @@ class MainActivity : FragmentActivity() {
                             if (isCurrentlyLocked) {
                                 AppLockScreen(
                                     canUseBiometric = biometricAvailable && settings.biometricEnabled,
+                                    autoTriggerBiometric = isActivityResumed,
                                     onVerifyPin = { pin -> settingsRepo.verifyPin(pin, settings.pinHash) },
                                     onUnlocked = {
                                         hasUnlockedOnce = true
@@ -179,6 +181,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        isActivityResumed = false
         if (!skipNextBackgroundLock && shouldAutoLockOnBackground()) {
             // Engage lock & native shield BEFORE the activity pauses/freezes its surface
             unlockedSession = false
@@ -189,8 +192,14 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    override fun onPause() {
+        isActivityResumed = false
+        super.onPause()
+    }
+
     override fun onStop() {
         super.onStop()
+        isActivityResumed = false
         if (skipNextBackgroundLock) {
             skipNextBackgroundLock = false
             return
@@ -206,6 +215,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        isActivityResumed = true
         val requiresLock = latestSettings.lockEnabled && latestSettings.hasPin
         if (!requiresLock || unlockedSession) {
             privacyShieldView?.visibility = View.GONE
