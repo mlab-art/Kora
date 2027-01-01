@@ -244,9 +244,10 @@ fun SourceCatalogScreen(
         }
     }
 
-    // Auto-focus the 1st video as soon as a catalog page finishes loading
-    LaunchedEffect(isLoading, items.firstOrNull()?.id) {
-        if (!isLoading && items.isNotEmpty() && !isPlayerVisible && !filterPanelOpen && !searchVisible) {
+    // Auto-focus the 1st video on Android TV as soon as a catalog page finishes loading
+    val isTvForAutoFocus = rememberIsAndroidTv()
+    LaunchedEffect(isTvForAutoFocus, isLoading, items.firstOrNull()?.id) {
+        if (isTvForAutoFocus && !isLoading && items.isNotEmpty() && !isPlayerVisible && !filterPanelOpen && !searchVisible) {
             val targetId = lastPlayedItemId
             if (targetId == null || items.none { it.id == targetId }) {
                 delay(90)
@@ -2110,6 +2111,8 @@ private fun MediaCard(
     val isFocused by interactionSource.collectIsFocusedAsState()
     var longPressConsumed by remember { mutableStateOf(false) }
 
+    val isHighlighted = isFocused || isTouchPreviewActive
+
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -2151,10 +2154,10 @@ private fun MediaCard(
         shape = RoundedCornerShape(14.dp),
         color = SurfaceDark,
         border = BorderStroke(
-            width = if (isFocused) 2.5.dp else 1.dp,
-            color = if (isFocused) AccentCrimson else Color.White.copy(alpha = 0.08f)
+            width = if (isHighlighted) 2.5.dp else 1.dp,
+            color = if (isHighlighted) AccentCrimson else Color.White.copy(alpha = 0.08f)
         ),
-        shadowElevation = if (isFocused) 10.dp else 2.dp
+        shadowElevation = if (isHighlighted) 10.dp else 2.dp
     ) {
         var showMiniPreview by remember(item.id) { mutableStateOf(false) }
 
@@ -2162,7 +2165,7 @@ private fun MediaCard(
             if (allowMiniPreview && !item.previewVideoUrl.isNullOrBlank()) {
                 when {
                     isTouchPreviewActive -> {
-                        delay(250)
+                        delay(220)
                         showMiniPreview = true
                     }
                     isFocused -> {
@@ -2244,7 +2247,7 @@ private fun MediaCard(
                 if (showMiniPreview && !item.previewVideoUrl.isNullOrBlank()) {
                     CardMiniPreviewPlayer(
                         previewUrl = item.previewVideoUrl,
-                        referer = item.pageUrl,
+                        referer = refererUrl,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -2379,6 +2382,7 @@ private fun MediaCard(
 private fun CardMiniPreviewPlayer(
     previewUrl: String,
     referer: String,
+    onError: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2403,10 +2407,21 @@ private fun CardMiniPreviewPlayer(
             }
     }
 
+    LaunchedEffect(previewUrl) {
+        delay(2500)
+        if (!hasRenderedFrame) {
+            onError()
+        }
+    }
+
     DisposableEffect(previewPlayer) {
         val listener = object : Player.Listener {
             override fun onRenderedFirstFrame() {
                 hasRenderedFrame = true
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                onError()
             }
         }
         previewPlayer.addListener(listener)
