@@ -97,6 +97,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -650,8 +651,13 @@ fun SourceCatalogScreen(
                         phonePreferredColumns = phoneGridColumns,
                         tvColumns = 4
                     )
+                    val isSingleColumn = !isTv && columns == 1
                     val isCompactCard = isPhone && (columns >= 3 || screenWidthDp < 370)
-                    val gridHorizPad = if (isCompactCard) 10.dp else 16.dp
+                    val gridHorizPad = when {
+                        isSingleColumn -> 8.dp
+                        isCompactCard -> 10.dp
+                        else -> 16.dp
+                    }
                     val gridSpacingX = if (isCompactCard) 8.dp else 12.dp
                     val gridSpacingY = if (isCompactCard) 10.dp else 14.dp
                     val gridState = rememberLazyGridState()
@@ -659,6 +665,7 @@ fun SourceCatalogScreen(
                     val loadMoreFocus = remember { FocusRequester() }
                     var pendingFocusIndex by remember(source.id) { mutableStateOf<Int?>(null) }
                     var lastFocusedColumn by remember(source.id) { mutableIntStateOf(0) }
+                    var touchedPreviewItemId by remember(source.id) { mutableStateOf<String?>(null) }
 
                     LaunchedEffect(pendingFocusIndex, items.size) {
                         val target = pendingFocusIndex ?: return@LaunchedEffect
@@ -775,6 +782,9 @@ fun SourceCatalogScreen(
                                 isFavorite = item.id in favoriteIds || item.pageUrl in favoriteIds,
                                 allowMiniPreview = !isPlayerVisible && !navDrawerOpen && !filterPanelOpen && longPressedItem == null,
                                 compact = isCompactCard,
+                                singleColumn = isSingleColumn,
+                                isTouchPreviewActive = isSingleColumn && touchedPreviewItemId == item.id,
+                                onTouchPreview = { touchedPreviewItemId = item.id },
                                 modifier = cardModifier,
                                 onLongPress = { longPressedItem = item },
                                 onClick = {
@@ -1483,6 +1493,7 @@ private fun FilterPanelContent(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     listOf(
+                                        1 to tr("1 столбец", "1 column"),
                                         2 to tr("2 столбца", "2 columns"),
                                         3 to tr("3 столбца", "3 columns")
                                     ).forEach { (cols, label) ->
@@ -1505,14 +1516,17 @@ private fun FilterPanelContent(
                                                     pillShape
                                                 )
                                                 .clickable { onSelectPhoneGridColumns(cols) }
-                                                .padding(vertical = 8.dp),
+                                                .padding(vertical = 8.dp, horizontal = 4.dp),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Text(
                                                 text = label,
                                                 color = if (selected) Color.White else TextSecondary,
-                                                fontSize = 12.sp,
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                maxLines = 1,
+                                                softWrap = false,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -2085,6 +2099,9 @@ private fun MediaCard(
     isFavorite: Boolean = false,
     allowMiniPreview: Boolean = true,
     compact: Boolean = false,
+    singleColumn: Boolean = false,
+    isTouchPreviewActive: Boolean = false,
+    onTouchPreview: () -> Unit = {},
     modifier: Modifier = Modifier,
     onLongPress: () -> Unit = {},
     onClick: () -> Unit
@@ -2096,6 +2113,17 @@ private fun MediaCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
+            .pointerInput(item.id, singleColumn) {
+                if (!singleColumn) return@pointerInput
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.changes.any { it.pressed }) {
+                            onTouchPreview()
+                        }
+                    }
+                }
+            }
             .onPreviewKeyEvent { event ->
                 if (event.key == Key.DirectionCenter || event.key == Key.Enter) {
                     if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount >= 1) {
@@ -2130,20 +2158,43 @@ private fun MediaCard(
     ) {
         var showMiniPreview by remember(item.id) { mutableStateOf(false) }
 
-        LaunchedEffect(isFocused, allowMiniPreview, item.previewVideoUrl) {
-            if (isFocused && allowMiniPreview && !item.previewVideoUrl.isNullOrBlank()) {
-                delay(850)
-                showMiniPreview = true
+        LaunchedEffect(isFocused, isTouchPreviewActive, allowMiniPreview, item.previewVideoUrl) {
+            if (allowMiniPreview && !item.previewVideoUrl.isNullOrBlank()) {
+                when {
+                    isTouchPreviewActive -> {
+                        delay(250)
+                        showMiniPreview = true
+                    }
+                    isFocused -> {
+                        delay(850)
+                        showMiniPreview = true
+                    }
+                    else -> {
+                        showMiniPreview = false
+                    }
+                }
             } else {
                 showMiniPreview = false
             }
         }
 
+        val screenHeightDp = LocalConfiguration.current.screenHeightDp
+        val mediaBoxModifier = if (singleColumn) {
+            val targetHeight = (((screenHeightDp - 110).coerceAtLeast(460) * 0.48f) - 62f)
+                .coerceIn(220f, 440f)
+                .dp
+            Modifier
+                .fillMaxWidth()
+                .height(targetHeight)
+        } else {
+            Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+        }
+
         Column(modifier = Modifier.fillMaxWidth()) {
             Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                modifier = mediaBoxModifier
                     .background(SurfaceVariantDark)
             ) {
                 // Subtle placeholder icon shown while thumbnail loads or if external CDN times out
@@ -2166,10 +2217,10 @@ private fun MediaCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    val imageRequest = remember(item.thumbnailUrl, refererUrl) {
+                    val imageRequest = remember(item.thumbnailUrl, refererUrl, singleColumn) {
                         ImageRequest.Builder(cardContext)
                             .data(item.thumbnailUrl)
-                            .size(480, 270)
+                            .size(if (singleColumn) 960 else 480, if (singleColumn) 540 else 270)
                             .addHeader("Referer", refererUrl)
                             .addHeader("User-Agent", HttpClient.DEFAULT_USER_AGENT)
                             .addHeader("Accept", "image/jpeg,image/png,image/webp,*/*;q=0.8")
@@ -2300,8 +2351,16 @@ private fun MediaCard(
             Text(
                 text = item.title,
                 style = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodyMedium,
-                fontSize = if (compact) 11.sp else 13.sp,
-                lineHeight = if (compact) 14.sp else 17.sp,
+                fontSize = when {
+                    compact -> 11.sp
+                    singleColumn -> 14.sp
+                    else -> 13.sp
+                },
+                lineHeight = when {
+                    compact -> 14.sp
+                    singleColumn -> 19.sp
+                    else -> 17.sp
+                },
                 color = TextPrimary,
                 minLines = 2,
                 maxLines = 2,
