@@ -107,7 +107,7 @@ class SettingsRepository(private val context: Context) {
             lanCastRequireApproval = prefs[Keys.LAN_CAST_REQUIRE_APPROVAL] ?: true,
             trustedCastSenders = prefs[Keys.TRUSTED_CAST_SENDERS] ?: emptySet(),
             sortOrderBySource = deserializeSortOrders(prefs[Keys.SORT_ORDER_BY_SOURCE].orEmpty()),
-            phoneGridColumns = (prefs[Keys.PHONE_GRID_COLUMNS] ?: 2).coerceIn(2, 3),
+            phoneGridColumns = (prefs[Keys.PHONE_GRID_COLUMNS] ?: 2).coerceIn(1, 3),
             interfaceMode = runCatching {
                 InterfaceMode.valueOf(prefs[Keys.INTERFACE_MODE] ?: InterfaceMode.AUTO.name)
             }.getOrDefault(InterfaceMode.AUTO),
@@ -241,7 +241,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setPhoneGridColumns(columns: Int) {
-        context.koraDataStore.edit { it[Keys.PHONE_GRID_COLUMNS] = columns.coerceIn(2, 3) }
+        context.koraDataStore.edit { it[Keys.PHONE_GRID_COLUMNS] = columns.coerceIn(1, 3) }
     }
 
     suspend fun setInterfaceMode(mode: InterfaceMode) {
