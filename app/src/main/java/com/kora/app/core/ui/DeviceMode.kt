@@ -92,7 +92,7 @@ fun rememberAdaptiveColumns(
         when {
             isTv -> tvColumns
             widthDp >= 600 -> 3
-            else -> phonePreferredColumns.coerceIn(2, 3)
+            else -> phonePreferredColumns.coerceIn(1, 3)
         }
     }
 }
